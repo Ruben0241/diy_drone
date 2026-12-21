@@ -3,8 +3,9 @@
 **Immer ohne Propeller.** Akku über den Smoke Stopper anschliessen.
 
 > Einfacher mit dem **Configurator** (`python tools/configurator/start_configurator.py`):
-> Tab **Bodentest** erkennt die Schritte 3b, Arm-Schalter, Failsafe und ACC-Kalibrierung automatisch,
-> korrigiert falsche Vorzeichen mit einem Klick und speichert ein Testprotokoll (.md).
+> Tab **Bodentest** führt durch die Schritte 3b, Arm-Schalter, Failsafe und Lage. Gemessen wird erst nach
+> «Messung starten», jeder Schritt ist wiederholbar. Eine Vorzeichen-Korrektur wird erst nach zwei gleichen
+> Fehlern angeboten. Am Ende gibt es ein Testprotokoll (.md).
 > Tab **Motoren** hat einen Assistenten für die Motor-Reihenfolge (Schritt 3),
 > Tab **Übersicht** zeigt, warum gerade nicht gearmt werden kann.
 
@@ -24,6 +25,7 @@
 2. Arm-Schalter ein → Piepser, LED 0 dauernd an, alle Motoren drehen langsam (Leerlauf).
 3. Arm-Schalter beim Einschalten schon an → darf **nicht** armen.
 4. Mit Gas oben → darf **nicht** armen.
+5. Drohne schräg halten (über 25°), Arm-Schalter ein, dann flach stellen → darf **nicht** von selbst armen, erst nach Schalter aus und wieder ein.
 
 ## 3. Motor-Reihenfolge und Drehrichtung
 

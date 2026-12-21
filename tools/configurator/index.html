@@ -111,17 +111,19 @@
   .safety { display: flex; gap: 10px; align-items: center; padding: 12px 16px; border: 1px solid var(--danger);
     border-radius: 6px; margin-bottom: 16px; color: var(--danger); }
   .safety input { width: 18px; height: 18px; accent-color: var(--danger); }
-  .step { display: grid; grid-template-columns: 34px 1fr 230px; gap: 12px; align-items: center; padding: 12px 8px;
-    border-bottom: 1px solid var(--border); border-radius: 4px; }
-  .step .n { width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--border); display: grid; place-items: center; font-size: 12px; color: var(--text-2); }
-  .step.active { background: var(--surface-2); }
-  .step.active .n { border-color: var(--accent); color: var(--accent); }
-  .step.pass .n { border-color: var(--text-3); color: var(--text); }
-  .step.fail .n { border-color: var(--danger); color: var(--danger); }
-  .step .t { font-weight: 600; }
-  .step .d { color: var(--text-2); font-size: 12.5px; }
-  .res-ok { color: var(--text-2); font-size: 12.5px; }
-  .res-err { color: var(--danger); font-size: 12.5px; }
+  .gt { display: grid; grid-template-columns: 180px 1fr; gap: 24px; min-height: 230px; }
+  .gt svg { width: 180px; height: 180px; stroke: var(--text-2); fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+  .gt svg .a { stroke: var(--accent); }
+  .gt .no { color: var(--text-2); font-size: 13px; }
+  .gt h3 { font-size: 22px; font-weight: 600; margin: 2px 0 8px; }
+  .gt ol { margin: 0 0 12px; padding-left: 20px; font-size: 15px; line-height: 1.6; }
+  .gt .live { font-size: 22px; font-weight: 600; min-height: 34px; margin: 8px 0 12px; }
+  .gt .live.err { color: var(--danger); }
+  .gt .live small { display: block; font-size: 14px; font-weight: 400; color: var(--text-2); margin-top: 2px; }
+  .gt .warn { color: var(--danger); margin: 0 0 8px; }
+  .gtrow { display: grid; grid-template-columns: 28px 1fr auto; gap: 12px; padding: 7px 8px; align-items: center; cursor: pointer; border-radius: 4px; color: var(--text-2); }
+  .gtrow:hover, .gtrow.active { background: var(--surface-2); color: var(--text); }
+  .gtrow.fail .r { color: var(--danger); }
   .meter { height: 6px; background: var(--border); border-radius: 3px; position: relative; overflow: hidden; margin-top: 6px; }
   .meter .c { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--text-3); }
   .meter .f { position: absolute; top: 0; bottom: 0; background: var(--accent); }
@@ -346,12 +348,13 @@
 
     <!-- ======================= Bodentest ======================= -->
     <section class="tab" id="tab-groundtest">
-      <h1>Bodentest (Manöver M0)</h1>
-      <p class="sub">Wie <span class="mono">docs/bodentest.md</span>, aber mit automatischer Erkennung. <b>Akku ab, nur USB</b> (die Sticks brauchen die Fernsteuerung). Falsche Vorzeichen werden mit einem Klick korrigiert.</p>
-      <div class="panel">
-        <div class="steps" id="steps"></div>
-        <div class="row" style="margin-top:14px">
-          <button class="btn" id="btnStepsReset">Neu beginnen</button>
+      <h1>Bodentest</h1>
+      <p class="sub">Prüft Sensoren, Sticks, Arm-Schalter und Funkausfall. Gemessen wird nur, wenn du auf «Messung starten» klickst.</p>
+      <div class="panel" id="gtCard"></div>
+      <div class="panel" style="margin-top:16px">
+        <div id="gtList"></div>
+        <div class="row" style="margin-top:12px">
+          <button class="btn" id="btnStepsReset">Ganzen Test neu beginnen</button>
           <span class="sp"></span>
           <button class="btn" id="btnProtocol">Testprotokoll speichern (.md)</button>
         </div>
@@ -475,6 +478,7 @@
 <script src="protocol.js"></script>
 <script src="mock.js"></script>
 <script src="flasher.js"></script>
+<script src="groundtest.js"></script>
 <script src="firmware/firmware_hex.js"></script>
 <script>
 'use strict';
@@ -674,7 +678,7 @@ async function connectDemo() { await startSession(new MockFC(), true); }
 async function startSession(transport, demo) {
   if (S.conn) await disconnect();
   S.conn = transport; S.demo = demo; S.names = null; S.tlm = null; S.version = null;
-  S.params.clear(); S.order = []; S.dirty.clear(); S.fcUnsaved = false;
+  S.params.clear(); S.order = []; S.dirty.clear(); S.fcUnsaved = false; GT.reset(); gtSig = '';
   transport.onData = b => splitter.push(b);
   transport.onClose = () => { toast('Verbindung getrennt.', 'err'); disconnect(true); };
   setStatus('Verbinde …');
@@ -1454,85 +1458,105 @@ class Chart {
 /* =====================================================================
  * Bodentest
  * ===================================================================== */
-const STEPS = [
-  { id: 'gyro_roll', title: 'Rechte Seite nach unten kippen', desc: 'Drohne zügig um die Längsachse kippen (Roll).', key: 'gyro_r', expect: 1, param: 'gyro_sign_roll', thr: 60, unit: '°/s' },
-  { id: 'gyro_pitch', title: 'Nase nach unten kippen', desc: 'Drohne zügig um die Querachse kippen (Pitch).', key: 'gyro_p', expect: 1, param: 'gyro_sign_pitch', thr: 60, unit: '°/s' },
-  { id: 'gyro_yaw', title: 'Von oben gesehen gegen den Uhrzeigersinn drehen', desc: 'Drohne flach auf dem Tisch nach links drehen (Yaw).', key: 'gyro_y', expect: 1, param: 'gyro_sign_yaw', thr: 60, unit: '°/s' },
-  { id: 'att', title: 'Lage-Anzeige prüfen', desc: 'Rechts runter → Roll positiv, Nase runter → Pitch positiv (Modell im Tab Übersicht kippt gleich mit).', manual: true },
-  { id: 'stick_roll', title: 'Roll-Stick nach rechts', desc: 'Fernsteuerung an. Soll-Drehrate Roll muss positiv werden.', key: 'sp_r', expect: 1, param: 'stick_sign_roll', thr: 150, unit: '°/s', needRx: true },
-  { id: 'stick_pitch', title: 'Pitch-Stick nach vorne', desc: 'Soll-Drehrate Pitch muss positiv werden (Nase runter).', key: 'sp_p', expect: 1, param: 'stick_sign_pitch', thr: 150, unit: '°/s', needRx: true },
-  { id: 'stick_yaw', title: 'Yaw-Stick nach rechts', desc: 'Soll-Drehrate Yaw muss negativ werden (im Uhrzeigersinn).', key: 'sp_y', expect: -1, param: 'stick_sign_yaw', thr: 150, unit: '°/s', needRx: true },
-  { id: 'arm_switch', title: 'Arm-Schalter einmal ein und aus', desc: 'Nur Erkennung, armt ohne Akku/Motoren ungefährlich. Erwartet: Arm-Kanal im eingestellten Bereich und zurück.', special: 'arm', needRx: true },
-  { id: 'failsafe', title: 'Failsafe: Fernsteuerung ausschalten', desc: 'Die Firmware muss «Failsafe» melden (innerhalb 0.25 s). Danach wieder einschalten.', special: 'fs' },
-  { id: 'acc', title: 'ACC kalibrieren', desc: 'Drohne waagrecht hinstellen (Wasserwaage), dann Knopf drücken.', special: 'acc' },
-];
-const GT = { active: 0, res: {}, peak: 0, seen: {} };
-function buildSteps() {
-  const box = $('steps'); box.innerHTML = '';
-  STEPS.forEach((s, i) => {
-    const right = el('div', { id: 'stR' + i });
-    box.append(el('div', { class: 'step', id: 'st' + i, onclick: () => { if (GT.active !== i) { GT.active = i; GT.peak = 0; renderSteps(); } } },
-      el('div', { class: 'n' }, i + 1), el('div', {}, el('div', { class: 't' }, s.title), el('div', { class: 'd' }, s.desc)), right));
-  });
-  renderSteps();
+const STEPS = GTL.STEPS;
+const GT = new GTL.GroundTest();
+const GT_PIC = {
+  flat: '<path d="M20 110H160"/><path d="M45 100V88H135V100"/><path d="M35 88H60M120 88H145"/><path class="a" d="M90 35V68M80 58l10 10 10-10"/>',
+  roll: '<g transform="rotate(28 90 90)"><path d="M30 90H150"/><path d="M20 78H50M130 78H160"/><path d="M75 80h30v20H75z"/></g><path class="a" d="M150 50a75 75 0 0 1 12 50M152 92l10 10 9-12"/>',
+  pitch: '<g transform="rotate(-28 90 90)"><path d="M30 90H150"/><path d="M20 78H50M130 78H160"/><path d="M75 80h30v20H75z"/></g><path class="a" d="M30 50a75 75 0 0 0-12 50M9 90l9 12 10-10"/><text x="6" y="150" font-size="15" stroke="none" fill="currentColor">Nase</text>',
+  yaw: '<path d="M60 60l60 60M120 60l-60 60"/><circle cx="55" cy="55" r="16"/><circle cx="125" cy="55" r="16"/><circle cx="55" cy="125" r="16"/><circle cx="125" cy="125" r="16"/><path d="M83 62l7-12 7 12z"/><path class="a" d="M130 18a80 80 0 0 0-100 20M28 24l1 15 15-2"/>',
+  stickR: '<rect x="35" y="35" width="110" height="110" rx="8"/><circle cx="90" cy="90" r="12"/><path class="a" d="M108 90H136M126 80l10 10-10 10"/>',
+  stickU: '<rect x="35" y="35" width="110" height="110" rx="8"/><circle cx="90" cy="90" r="12"/><path class="a" d="M90 72V44M80 54l10-10 10 10"/>',
+  arm: '<rect x="50" y="70" width="80" height="40" rx="20"/><circle cx="110" cy="90" r="14"/><path class="a" d="M70 50h40M100 40l10 10-10 10"/>',
+  radio: '<rect x="40" y="70" width="100" height="70" rx="10"/><circle cx="68" cy="105" r="12"/><circle cx="112" cy="105" r="12"/><path d="M90 70V40"/><path class="a" d="M62 38l56 56M118 38l-56 56"/>',
+};
+function gtArmOn(t) {
+  const n = pval('arm_ch') || 5, lo = pval('arm_min_us') || 1700, hi = pval('arm_max_us') || 2100;
+  const us = n <= t.ch.length ? FC.crsfToUs(t.ch[n - 1]) : 0;
+  return us >= lo && us <= hi;
 }
+let gtAudio = null;
+function gtBeep(f, ms) {
+  try {
+    gtAudio = gtAudio || new AudioContext();
+    const o = gtAudio.createOscillator(), g = gtAudio.createGain();
+    o.frequency.value = f; g.gain.value = 0.08; o.connect(g); g.connect(gtAudio.destination);
+    o.start(); o.stop(gtAudio.currentTime + ms / 1000);
+  } catch (e) { /* ohne Ton weiter */ }
+}
+function gtStart() { GT.start(performance.now(), { armOn: gtArmOn }); gtSig = ''; renderSteps(); }
+function buildSteps() { gtSig = ''; renderSteps(); }
 function groundTestFeed(t) {
-  if (S.tab !== 'groundtest') return;          /* nur auswerten, wenn der Tab offen ist */
-  const s = STEPS[GT.active];
-  if (!s || GT.res[s.id]) return;
-  if (s.key) {
-    if (s.needRx && t.failsafe) return;
-    const v = t[s.key];
-    if (Math.abs(v) > Math.abs(GT.peak)) GT.peak = v;
-    if (Math.abs(GT.peak) >= s.thr) {
-      const sign = Math.sign(GT.peak);
-      GT.res[s.id] = { ok: sign === s.expect, value: GT.peak, sign };
-      if (GT.res[s.id].ok) nextStep();
-    }
-  } else if (s.special === 'arm') {
-    if (t.failsafe) return;
-    const n = pval('arm_ch') || 5, lo = pval('arm_min_us') || 1700, hi = pval('arm_max_us') || 2100;
-    const all = [...t.ch];
-    const us = n <= all.length ? FC.crsfToUs(all[n - 1]) : 0;
-    const on = us >= lo && us <= hi;
-    if (on) GT.seen.armOn = true;
-    if (GT.seen.armOn && !on) { GT.res[s.id] = { ok: true, value: 'erkannt' }; nextStep(); }
-  } else if (s.special === 'fs') {
-    if (t.failsafe) GT.seen.fs = true;
-    if (GT.seen.fs && !t.failsafe) { GT.res[s.id] = { ok: true, value: 'Failsafe erkannt, Verbindung zurück' }; nextStep(); }
-  }
+  if (S.tab !== 'groundtest' || !GT.m) return;
+  const before = GT.m.phase, r = GT.feed(t, performance.now());
+  if (r) gtBeep(r.status === 'pass' ? 880 : 220, 250);
+  else if (GT.m.phase !== before && GT.m.phase === 'move') gtBeep(660, 120);
 }
-function nextStep() { setTimeout(() => { if (GT.active < STEPS.length - 1) { GT.active++; GT.peak = 0; } renderSteps(); }, 700); }
+let gtSig = '';
+/* verstellte Vorzeichen: aus frueheren Tests, immer sichtbar machen */
+const gtOddSigns = () => S.order.filter(n => /^(gyro|stick)_sign_/.test(n) && pval(n) !== S.params.get(n).def);
 function renderSteps() {
-  const t = S.tlm;
-  STEPS.forEach((s, i) => {
-    const row = $('st' + i); if (!row) return;
-    const r = GT.res[s.id];
-    row.className = 'step' + (i === GT.active ? ' active' : '') + (r ? (r.ok ? ' pass' : ' fail') : '');
-    row.querySelector('.n').textContent = r ? (r.ok ? '✓' : '✗') : i + 1;
-    const right = $('stR' + i);
-    if (right.dataset.state === JSON.stringify([i === GT.active, r, s.key ? null : 0]) && !(i === GT.active && s.key && !r)) return;
-    right.dataset.state = JSON.stringify([i === GT.active, r, s.key ? null : 0]);
-    right.innerHTML = '';
-    if (r && !r.ok && s.param) {
-      const cur = pval(s.param);
-      right.append(el('div', { class: 'res-err' }, `Falsch: ${r.value.toFixed(0)} ${s.unit}`),
-        el('button', { class: 'btn primary', style: 'margin-top:4px', onclick: async ev => { ev.stopPropagation();
-          try { await setNow(s.param, -cur); GT.res[s.id] = { ok: true, value: r.value, fixed: true }; nextStep(); }
-          catch (e) { toast(e.message, 'err'); } } }, `${s.param} = ${-cur > 0 ? '+1' : '−1'}`));
-    } else if (r) {
-      right.append(el('div', { class: 'res-ok' }, r.fixed ? 'korrigiert (Speichern!)' : (typeof r.value === 'number' ? `OK: ${r.value.toFixed(0)} ${s.unit}` : 'OK: ' + r.value)));
-    } else if (i === GT.active) {
-      if (s.manual) right.append(el('button', { class: 'btn primary', onclick: ev => { ev.stopPropagation(); GT.res[s.id] = { ok: true, value: 'bestätigt' }; nextStep(); } }, 'Stimmt'),
-        ' ', el('button', { class: 'btn', onclick: ev => { ev.stopPropagation(); GT.res[s.id] = { ok: false, value: 'stimmt nicht' }; renderSteps(); toast('Zuerst die Gyro-Vorzeichen (Schritte 1–3) prüfen; ohne ACC-Kalibrierung kann die Lage einige Grad abweichen.'); } }, 'Stimmt nicht'));
-      else if (s.special === 'acc') right.append(el('button', { class: 'btn primary', onclick: async ev => { ev.stopPropagation(); await calibrate('acc'); GT.res[s.id] = { ok: true, value: 'kalibriert (Speichern!)' }; renderSteps(); } }, 'ACC kalibrieren'));
-      else if (s.key) {
-        const v = t ? t[s.key] : 0;
-        const wait = s.needRx && t && t.failsafe;
-        right.append(el('div', { class: 'mono', style: 'font-size:12.5px' }, wait ? 'warte auf Fernsteuerung …' : `${(v || 0).toFixed(0)} ${s.unit}`),
-          el('div', { class: 'meter' }, el('div', { class: 'c' }), el('div', { class: 'f', style: meterStyle(v, s.thr * 2) })));
-      } else right.append(el('div', { class: 'muted', style: 'font-size:12.5px' }, t && t.failsafe ? 'Failsafe aktiv …' : 'warte …'));
-    }
+  const card = $('gtCard'); if (!card) return;
+  const s = GT.step, r = s && GT.res[s.id], m = GT.m, odd = gtOddSigns();
+  const count = m && m.phase === 'countdown' ? m.remaining(performance.now()) : 0;
+  const volt = (S.tlm?.vbat || 0) > 5;
+  const sig = JSON.stringify([GT.started, GT.i, r, m && [m.phase, m.msg, count], odd, volt, Object.values(GT.res).map(x => x.status)]);
+  if (sig === gtSig) return;
+  gtSig = sig;
+  card.innerHTML = '';
+  const btn = (txt, fn, primary) => el('button', { class: 'btn' + (primary ? ' primary' : ''), onclick: fn }, txt);
+  const goto = i => { GT.go(i); renderSteps(); };
+  const svg = k => { const d = el('div'); d.innerHTML = `<svg viewBox="0 0 180 180">${GT_PIC[k]}</svg>`; return d; };
+  const box = el('div');
+  if (!GT.started) {
+    box.append(el('h3', {}, 'Bereit?'),
+      el('ol', {}, el('li', {}, 'Propeller ab.'), el('li', {}, 'Akku am Smoke Stopper und USB anstecken (der Empfänger braucht den Akku).'), el('li', {}, 'Funke ein, Arm-Schalter aus, Gas unten.')));
+    if (odd.length) box.append(el('p', { class: 'warn' }, `Achtung, verstelltes Vorzeichen: ${odd.join(', ')}. Vor dem Test zurücksetzen.`));
+    const row = el('div', { class: 'row' });
+    if (odd.length) row.append(btn('Vorzeichen zurücksetzen', async () => {
+      try { for (const n of odd) await setNow(n, S.params.get(n).def); toast('Zurückgesetzt. Unten speichern.', 'ok'); } catch (e) { toast(e.message, 'err'); }
+      gtSig = ''; renderSteps();
+    }, true));
+    row.append(btn('Test beginnen', () => { GT.begin(); renderSteps(); }, !odd.length));
+    box.append(row);
+    card.append(el('div', { class: 'gt' }, svg('flat'), box));
+  } else if (!s) {
+    const open = STEPS.filter(x => GT.res[x.id]?.status !== 'pass');
+    box.append(el('h3', {}, open.length ? 'Noch nicht bestanden' : 'Bodentest bestanden'),
+      el('p', {}, open.length ? 'Offen: ' + open.map(x => x.title).join(', ') + '.' : 'Alle Schritte in Ordnung. Falls unten «Ungespeicherte Änderungen» steht: speichern.'));
+    box.append(el('div', { class: 'row' }, open.length ? btn('Zum ersten offenen Schritt', () => goto(STEPS.indexOf(open[0])), true) : btn('Testprotokoll speichern', ev => { saveProtocol(); ev.target.textContent = 'Gespeichert in Downloads'; ev.target.disabled = true; }, true)));
+    card.append(el('div', { class: 'gt' }, svg('flat'), box));
+  } else {
+    box.append(el('div', { class: 'no' }, `Schritt ${GT.i + 1} von ${STEPS.length}`), el('h3', {}, s.title), el('ol', {}, ...s.how.map(x => el('li', {}, x))));
+    if (s.motors && volt) box.append(el('p', { class: 'warn' }, 'Akku ist dran: Die Motoren laufen an. Propeller ab, Finger weg.'));
+    const live = el('div', { class: 'live' }), row = el('div', { class: 'row' });
+    if (m) {
+      live.textContent = m.phase === 'countdown' ? `Bereit machen … ${count}` : m.phase === 'move' ? 'JETZT: ' + (m.msg || s.go) : (m.msg || 'Ruhig halten') + ' …';
+      row.append(btn('Abbrechen', () => { GT.cancel(); renderSteps(); }));
+    } else if (r && r.status !== 'skip') {
+      const good = r.status === 'pass';
+      if (!good) live.classList.add('err');
+      live.append(good ? 'In Ordnung' : 'Nochmals', el('small', {}, r.text));
+      if (good) row.append(btn('Weiter', () => goto(GT.i + 1), true), btn('Wiederholen', gtStart));
+      else {
+        row.append(btn('Wiederholen', gtStart, true));
+        if (r.status === 'level') row.append(btn('Kalibrieren', async () => { await calibrate('acc'); GT.fixed(); toast('Kalibriert. Jetzt nochmals messen und unten speichern.', 'ok'); renderSteps(); }));
+        if (r.canFix) row.append(btn('Vorzeichen umkehren …', async () => {
+          if (!await ask('Vorzeichen umkehren?', `Derselbe Fehler wurde zweimal gemessen. Nur umkehren, wenn du die Bewegung sicher richtig gemacht hast: ein falsches Vorzeichen führt beim Abheben zum Überschlag.<br><br><span class="mono">${s.param}</span> wird geändert, danach musst du den Schritt nochmals messen.`, 'Umkehren')) return;
+          try { await setNow(s.param, -pval(s.param)); GT.fixed(); toast('Geändert. Jetzt nochmals messen.'); } catch (e) { toast(e.message, 'err'); }
+          renderSteps();
+        }));
+      }
+    } else row.append(btn('Messung starten', gtStart, true));
+    if (!m) { row.append(el('span', { class: 'sp' })); if (GT.i) row.append(btn('Zurück', () => goto(GT.i - 1))); if (r?.status !== 'pass') row.append(btn('Überspringen', () => { GT.skip(); renderSteps(); })); }
+    box.append(live, row);
+    card.append(el('div', { class: 'gt' }, svg(s.pic), box));
+  }
+  const list = $('gtList'); list.innerHTML = '';
+  STEPS.forEach((x, i) => {
+    const q = GT.res[x.id], st = !q ? '' : q.status === 'pass' ? 'in Ordnung' : q.status === 'skip' ? 'übersprungen' : 'nochmals';
+    list.append(el('div', { class: 'gtrow' + (GT.started && i === GT.i ? ' active' : '') + (q && !['pass', 'skip'].includes(q.status) ? ' fail' : ''), onclick: () => { if (!GT.started) GT.begin(); goto(i); } },
+      el('span', {}, q?.status === 'pass' ? '✓' : i + 1), el('span', {}, x.title), el('span', { class: 'r' }, st)));
   });
 }
 function meterStyle(v, full) {
@@ -1545,13 +1569,14 @@ function saveProtocol() {
     `- Empfänger: UART ${S.tlm?.rx_uart || '?'}`, `- Akku: ${S.tlm ? S.tlm.vbat.toFixed(2) + ' V' : '?'}`, '', '| Nr | Prüfung | Ergebnis |', '|---|---|---|');
   STEPS.forEach((s, i) => {
     const r = GT.res[s.id];
-    const txt = !r ? 'nicht geprüft' : r.fixed ? `falsch → ${s.param} korrigiert` : r.ok ? 'OK' + (typeof r.value === 'number' ? ` (${r.value.toFixed(0)} ${s.unit})` : '') : 'FEHLER' + (typeof r.value === 'number' ? ` (${r.value.toFixed(0)} ${s.unit})` : ` (${r.value})`);
+    const txt = !r ? 'nicht geprüft' : ({ pass: 'OK', skip: 'übersprungen' }[r.status] || 'NICHT BESTANDEN') + (r.status === 'skip' ? '' : ' – ' + r.text);
     L.push(`| ${i + 1} | ${s.title} | ${txt} |`);
   });
   L.push('', '## Einstellungen (diff)', '', '```');
   for (const name of S.order) { const p = S.params.get(name), v = pval(name); if (Math.abs(v - p.def) > 1e-9) L.push(`set ${name} ${FC.formatValue(v, p.decimals)}${S.dirty.has(name) ? '   # NICHT GESPEICHERT' : ''}`); }
-  L.push('```', '', 'Noch von Hand: Motor-Reihenfolge/Drehrichtung (Tab Motoren), Regelrichtung mit Akku und Gas 20 % in der Hand (docs/bodentest.md, Schritt 4), Logging (Schritt 6).');
-  download(`bodentest_${dateStamp()}.md`, L.join('\n') + '\n');
+  L.push('```', '', 'Noch von Hand: Motor-Reihenfolge/Drehrichtung (Tab Motoren), Regelrichtung (docs/bodentest.md, Schritt 4), Logging (Schritt 6).');
+  const d = new Date(), hm = String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0');
+  download(`bodentest_${dateStamp()}_${hm}.md`, L.join('\n') + '\n');
 }
 
 /* =====================================================================
@@ -1672,9 +1697,9 @@ async function cliSend(text) {
   if (/^(dfu|reboot)\b/.test(text)) { reboot(text.startsWith('dfu')); return; }
   if (/^stream\b/.test(text)) { termLine('«stream» steuert der Configurator selbst.', 'sys'); return; }
   try {
-    await cmd(text, { timeout: /^erase all/.test(text) ? 250000 : /^(erase|acccal|gyrocal|save)/.test(text) ? 60000 : 5000 });
+    const res = await cmd(text, { timeout: /^erase all/.test(text) ? 250000 : /^erase/.test(text) ? 250000 : /^(acccal|gyrocal|save)/.test(text) ? 60000 : 5000 });
     if (/^(set|defaults|acccal)\b/.test(text)) { S.fcUnsaved = true; }
-    if (/^save\b/.test(text)) { S.fcUnsaved = false; }
+    if (/^save\b/.test(text) && !firstErr(res)) { S.fcUnsaved = false; }
     if (/^(set|defaults|acccal|save)\b/.test(text)) { await loadParams(); for (const n of [...S.dirty.keys()]) if (Math.abs(S.dirty.get(n) - S.params.get(n).value) < 1e-9) S.dirty.delete(n); refreshParamInputs(); updateSaveBar(); }
   } catch (e) { termLine(e.message, 'err'); }
 }
@@ -1692,7 +1717,7 @@ function showTab(name) {
   if (name === 'config') buildParamTable();
   if (name === 'blackbox' && S.connected) refreshInfo().catch(() => {});
   if (name === 'setup' && S.connected) refreshInfo().catch(() => {});
-  if (name === 'groundtest') { GT.peak = 0; renderSteps(); }
+  if (name === 'groundtest') { gtSig = ''; renderSteps(); } else GT.cancel();
   if (name === 'motors') { updateMotorEnable(); drawQuad($('cvQuad'), S.tlm); }
   if (name === 'cli') setTimeout(() => $('cliIn').focus(), 0);
   render();
@@ -1729,6 +1754,7 @@ function download(name, content) {
   const a = el('a', { href: URL.createObjectURL(blob), download: name });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast(`Gespeichert im Ordner Downloads: ${name}`, 'ok');
 }
 function dateStamp() { const d = new Date(); return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`; }
 function setStatus(s) { $('fStatus').textContent = s; }
@@ -1894,7 +1920,7 @@ function init() {
   $('fileImport').onchange = e => { if (e.target.files[0]) importDiff(e.target.files[0]); e.target.value = ''; };
   $('btnDefaults').onclick = setDefaults;
   $('btnPause').onclick = () => { S.paused = !S.paused; $('btnPause').textContent = S.paused ? 'Weiter' : 'Pause'; };
-  $('btnStepsReset').onclick = () => { GT.active = 0; GT.res = {}; GT.peak = 0; GT.seen = {}; buildSteps(); };
+  $('btnStepsReset').onclick = () => { GT.reset(); buildSteps(); };
   $('btnProtocol').onclick = saveProtocol;
   $('btnDump').onclick = dumpLogs; $('btnErase').onclick = eraseLogs;
   $('flightAxis').onchange = () => plotFlight(S.plotIdx || 0);

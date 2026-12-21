@@ -14,6 +14,7 @@
 #define CMD_JEDEC_ID      0x9F
 #define CMD_RELEASE_PD    0xAB
 #define STATUS_BUSY       0x01
+#define STATUS_WEL        0x02   /* Write Enable Latch */
 
 #define PAGE_SIZE         256u
 #define MAX_CAPACITY      (16u * 1024u * 1024u)   /* 3-Byte-Adressen */
@@ -23,7 +24,14 @@ static uint32_t capacity;
 static void (*wait_hook)(void);
 
 static inline void cs_low(void)  { gpio_write(FLASH_CS_PORT, FLASH_CS_PIN, false); }
-static inline void cs_high(void) { gpio_write(FLASH_CS_PORT, FLASH_CS_PIN, true); }
+/* Nach jedem Befehl muss CS mindestens 50 ns high bleiben (W25Q128, tSHSL). Ohne Pause liegen
+ * bei 216 MHz nur 5-10 ns zwischen high und dem naechsten low: der Chip verwirft dann
+ * Write Enable, Program und Erase. delay_us(2) wartet sicher mehr als 1 us. */
+static void cs_high(void)
+{
+    gpio_write(FLASH_CS_PORT, FLASH_CS_PIN, true);
+    delay_us(2);
+}
 
 static void send_addr(uint8_t cmd, uint32_t addr)
 {
@@ -40,11 +48,13 @@ static uint8_t read_status(void)
     return s;
 }
 
-static void write_enable(void)
+/* false, wenn der Chip das Schreiben nicht freigibt (dann nicht so tun, als haette es geklappt) */
+static bool write_enable(void)
 {
     cs_low();
     spi_xfer(FLASH_SPI, CMD_WRITE_ENABLE);
     cs_high();
+    return (read_status() & STATUS_WEL) != 0;
 }
 
 /* Warten bis der Flash fertig ist. long_op: Hook aufrufen (andere Tasks laufen lassen) */
@@ -117,7 +127,7 @@ bool flash_program_page(uint32_t addr, const uint8_t *buf)
 {
     if (!capacity || (addr % PAGE_SIZE) != 0 || addr + PAGE_SIZE > capacity) return false;
     if (!wait_ready(10, false)) return false;
-    write_enable();
+    if (!write_enable()) return false;
     cs_low();
     send_addr(CMD_PAGE_PROGRAM, addr);
     spi_write(FLASH_SPI, buf, PAGE_SIZE);
@@ -129,18 +139,25 @@ bool flash_erase_block64k(uint32_t addr)
 {
     if (!capacity || (addr % 65536u) != 0 || addr >= capacity) return false;
     if (!wait_ready(10, false)) return false;
-    write_enable();
+    if (!write_enable()) return false;
     cs_low();
     send_addr(CMD_BLOCK_ERASE64, addr);
     cs_high();
-    return wait_ready(3000, true);        /* typ. 150 ms, max. 2 s */
+    if (!wait_ready(3000, true)) return false;   /* typ. 150 ms, max. 2 s */
+    /* Kontrolle: Anfang des Blocks muss leer sein */
+    uint8_t b[16];
+    if (!flash_read(addr, b, sizeof(b))) return false;
+    for (uint32_t i = 0; i < sizeof(b); i++) {
+        if (b[i] != 0xFF) return false;
+    }
+    return true;
 }
 
 bool flash_erase_chip(void)
 {
     if (!capacity) return false;
     if (!wait_ready(10, false)) return false;
-    write_enable();
+    if (!write_enable()) return false;
     cs_low();
     spi_xfer(FLASH_SPI, CMD_CHIP_ERASE);
     cs_high();

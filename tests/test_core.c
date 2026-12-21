@@ -644,8 +644,19 @@ static void test_arm_block_and_outputs(void)
     set_sticks(&in, CRSF_CHANNEL_MIN, CRSF_CHANNEL_MAX);
     run(&f, &in, 5);
     CHECK(!f.armed);
+    /* Erstflug 21.12.2026, Log 9: Schalter bleibt an, Drohne wird wieder flach -> darf NICHT von selbst armen */
     in.acc_g[1] = 0.0f; in.acc_g[2] = 1.0f;
+    run(&f, &in, 2000);
+    CHECK(fabsf(f.attitude_deg[0]) < 10.0f);
+    CHECK(!f.armed && (f.arm_block & ARM_BLOCK_SWITCH));
+    /* Schalter aus und wieder ein: armt normal */
     set_sticks(&in, CRSF_CHANNEL_MIN, CRSF_CHANNEL_MIN);
+    run(&f, &in, 5);
+    set_sticks(&in, CRSF_CHANNEL_MIN, CRSF_CHANNEL_MAX);
+    run(&f, &in, 2);
+    CHECK(f.armed);
+    set_sticks(&in, CRSF_CHANNEL_MIN, CRSF_CHANNEL_MIN);
+    run(&f, &in, 2);
 
     /* Gyro neu kalibrieren: nur disarmed */
     flight_init(&f, &cfg);

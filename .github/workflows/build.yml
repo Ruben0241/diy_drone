@@ -36,6 +36,7 @@ jobs:
         run: |
           node tools/configurator/test/test_protocol.js
           node tools/configurator/test/test_flasher.js
+          node tools/configurator/test/test_groundtest.js
 
       - name: Simulation (Firmware-Kern im Physikmodell)
         run: python tools/sim/test_sim.py

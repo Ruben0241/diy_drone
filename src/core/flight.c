@@ -284,6 +284,10 @@ static void update_arming(flight_t *f, const flight_input_t *in, float throttle)
     if (!flight_motor_map_valid(&f->cfg)) b |= ARM_BLOCK_MOTOR_MAP;
     f->arm_block = f->armed ? 0 : b;
 
+    /* Schalter ein, waehrend eine Sperre aktiv ist: nicht spaeter "von selbst" armen,
+     * sobald die Sperre wegfaellt (z. B. Drohne beim Tragen wieder flach). Zuerst Schalter aus. */
+    if (!f->armed && arm_switch && b != 0) f->arm_switch_seen_off = false;
+
     if (!f->armed && arm_switch && b == 0) {
         f->armed = true;
         f->event_armed = true;
