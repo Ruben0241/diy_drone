@@ -64,7 +64,10 @@ function createWindow() {
     const target = uniquePath(dir, item.getFilename());
     item.setSavePath(target);
     if (process.env.FC_DEBUG) console.log('download ->', target);
-    item.once('done', (ev, state) => { if (state === 'completed') app.addRecentDocument(target); });
+    item.once('done', (ev, state) => { if (state !== 'completed') return;
+      app.addRecentDocument(target);
+      if (target.endsWith('.md')) shell.showItemInFolder(target);   /* Testprotokoll gleich im Finder zeigen */
+    });
   });
 
   /* Ungespeicherte Aenderungen: beim Schliessen nachfragen */

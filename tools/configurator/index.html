@@ -1524,7 +1524,7 @@ function renderSteps() {
     const open = STEPS.filter(x => GT.res[x.id]?.status !== 'pass');
     box.append(el('h3', {}, open.length ? 'Noch nicht bestanden' : 'Bodentest bestanden'),
       el('p', {}, open.length ? 'Offen: ' + open.map(x => x.title).join(', ') + '.' : 'Alle Schritte in Ordnung. Falls unten «Ungespeicherte Änderungen» steht: speichern.'));
-    box.append(el('div', { class: 'row' }, open.length ? btn('Zum ersten offenen Schritt', () => goto(STEPS.indexOf(open[0])), true) : btn('Testprotokoll speichern', saveProtocol, true)));
+    box.append(el('div', { class: 'row' }, open.length ? btn('Zum ersten offenen Schritt', () => goto(STEPS.indexOf(open[0])), true) : btn('Testprotokoll speichern', ev => { saveProtocol(); ev.target.textContent = 'Gespeichert in Downloads'; ev.target.disabled = true; }, true)));
     card.append(el('div', { class: 'gt' }, svg('flat'), box));
   } else {
     box.append(el('div', { class: 'no' }, `Schritt ${GT.i + 1} von ${STEPS.length}`), el('h3', {}, s.title), el('ol', {}, ...s.how.map(x => el('li', {}, x))));
@@ -1575,7 +1575,8 @@ function saveProtocol() {
   L.push('', '## Einstellungen (diff)', '', '```');
   for (const name of S.order) { const p = S.params.get(name), v = pval(name); if (Math.abs(v - p.def) > 1e-9) L.push(`set ${name} ${FC.formatValue(v, p.decimals)}${S.dirty.has(name) ? '   # NICHT GESPEICHERT' : ''}`); }
   L.push('```', '', 'Noch von Hand: Motor-Reihenfolge/Drehrichtung (Tab Motoren), Regelrichtung (docs/bodentest.md, Schritt 4), Logging (Schritt 6).');
-  download(`bodentest_${dateStamp()}.md`, L.join('\n') + '\n');
+  const d = new Date(), hm = String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0');
+  download(`bodentest_${dateStamp()}_${hm}.md`, L.join('\n') + '\n');
 }
 
 /* =====================================================================
@@ -1753,6 +1754,7 @@ function download(name, content) {
   const a = el('a', { href: URL.createObjectURL(blob), download: name });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast(`Gespeichert im Ordner Downloads: ${name}`, 'ok');
 }
 function dateStamp() { const d = new Date(); return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`; }
 function setStatus(s) { $('fStatus').textContent = s; }
