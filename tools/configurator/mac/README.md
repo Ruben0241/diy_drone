@@ -6,7 +6,7 @@ Der Configurator als eigene App, ohne Browser und ohne Terminal-Fenster.
 
 ```bash
 cd tools/configurator
-mkdir -p /tmp/cfgapp && cp index.html protocol.js mock.js mac/main.js mac/package.json /tmp/cfgapp/
+mkdir -p /tmp/cfgapp/firmware && cp index.html protocol.js mock.js flasher.js groundtest.js mac/main.js mac/package.json /tmp/cfgapp/ && cp firmware/firmware_hex.js /tmp/cfgapp/firmware/
 npx @electron/packager /tmp/cfgapp "DIY Drone Configurator" --platform=darwin --arch=arm64 \
   --electron-version=45.4.1 --icon=mac/icon.icns --app-bundle-id=ch.kzu.diydrone.configurator --out=dist
 ```
