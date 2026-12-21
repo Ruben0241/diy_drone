@@ -25,6 +25,7 @@
 2. Arm-Schalter ein → Piepser, LED 0 dauernd an, alle Motoren drehen langsam (Leerlauf).
 3. Arm-Schalter beim Einschalten schon an → darf **nicht** armen.
 4. Mit Gas oben → darf **nicht** armen.
+5. Drohne schräg halten (über 25°), Arm-Schalter ein, dann flach stellen → darf **nicht** von selbst armen, erst nach Schalter aus und wieder ein.
 
 ## 3. Motor-Reihenfolge und Drehrichtung
 
