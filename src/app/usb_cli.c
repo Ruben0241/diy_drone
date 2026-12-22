@@ -21,6 +21,9 @@
  *   motor stop      Motortest beenden
  *   acccal          Beschleunigungssensor kalibrieren (waagrecht und still hinstellen)
  *   gyrocal         Gyro neu kalibrieren (1 s still halten)
+ *   nav             GPS, Kompass, Barometer, Startpunkt anzeigen
+ *   magcal          Kompass kalibrieren: Drohne 30 s langsam in alle Richtungen drehen
+ *   i2cscan         Adressen am I2C-Anschluss (SCL/SDA) suchen
  *
  * Fuer den Configurator (tools/configurator), maschinenlesbar:
  *   version         "$V,fw=<git>,proto=1,board=GEPRCF722,params=<anzahl>"
@@ -168,7 +171,7 @@ static void cmd_help(void)
 {
     say("Befehle: help, info, status, live, dump, erase, erase all, dfu, reboot,");
     say("         get [anfang], set name wert, save, diff, defaults, motor n % [ms], motors a b c d [ms],");
-    say("         motor stop, acccal, gyrocal, version, params, stream hz, echo text");
+    say("         motor stop, acccal, gyrocal, nav, magcal, i2cscan, version, params, stream hz, echo text");
 }
 
 /* ---------- Einstellungen ---------- */
@@ -512,6 +515,86 @@ static void cmd_info(void)
     o_str("arm_block 0x"); o_hex(g_flight.arm_block, 4); o_line();
 }
 
+static void cmd_nav(void)
+{
+    if (!g_nav_status.gps_configured && !g_nav_status.i2c_configured) {
+        say("nav aus (set gps_uart 4, set nav_i2c 1, save, reboot)");
+        return;
+    }
+    static nav_t n;                            /* nicht auf den Stack */
+    nav_snapshot(&n);
+    const uint32_t now = xTaskGetTickCount();
+    o_str("gps "); o_str(!g_nav_status.gps_configured ? "aus" : g_nav_status.gps_talking ? "verbunden" : "keine Antwort");
+    o_str(" frames="); o_u32(g_nav_status.gps_frames);
+    o_str(" crc_errors="); o_u32(g_nav_status.gps_crc_errors);
+    o_str(" fix="); o_u32(n.gps.fix_type); o_str(" ok="); o_u32(n.gps_ok);
+    o_str(" sats="); o_u32(n.gps.sats); o_str(" hacc_m="); o_fix(n.gps.h_acc_m, 1); o_line();
+    o_str("pos lat_e7="); o_i32(n.gps.lat_e7); o_str(" lon_e7="); o_i32(n.gps.lon_e7);
+    o_str(" alt_m="); o_fix(n.gps.alt_msl_m, 1); o_str(" speed_mps="); o_fix(n.gps.speed_mps, 2);
+    o_str(" age_ms="); o_u32(n.gps_ms ? now - n.gps_ms : 0u); o_line();
+    o_str("mag "); o_str(!g_nav_status.i2c_configured ? "aus" : g_nav_status.mag_found ? "QMC5883L" : "nicht gefunden");
+    o_str(" ok="); o_u32(n.mag_ok); o_str(" heading="); o_fix(n.heading_deg, 1);
+    o_str(" x="); o_fix(n.mag_body[0], 3); o_str(" y="); o_fix(n.mag_body[1], 3);
+    o_str(" z="); o_fix(n.mag_body[2], 3); o_line();
+    o_str("baro "); o_str(!g_nav_status.i2c_configured ? "aus" : g_nav_status.baro_addr ? "DPS310 0x" : "nicht gefunden");
+    if (g_nav_status.baro_addr) o_hex(g_nav_status.baro_addr, 2);
+    o_str(" ok="); o_u32(n.baro_ok); o_str(" pa="); o_fix(n.pressure_pa, 1);
+    o_str(" temp="); o_fix(n.baro_temp_c, 1); o_str(" alt_m="); o_fix(n.baro_alt_m, 2); o_line();
+    o_str("home ok="); o_u32(n.home_ok); o_str(" dist_m="); o_fix(n.home_dist_m, 1);
+    o_str(" bearing="); o_fix(n.home_bearing_deg, 0); o_line();
+}
+
+static void cmd_magcal(void)
+{
+    if (refuse_if_armed()) return;
+    if (!g_nav_status.mag_found) { say("ERR Kompass nicht gefunden (nav_i2c, Kabel SCL/SDA)"); return; }
+    cfg_edit_init();
+    say("Kompass: Drohne 30 s langsam in alle Richtungen drehen, auch auf den Kopf und auf jede Seite ...");
+    float lo[3] = { 99, 99, 99 }, hi[3] = { -99, -99, -99 };
+    uint32_t last = g_nav_status.mag_count, samples = 0;
+    for (int i = 0; i < 1500; i++) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+        if (!tud_cdc_connected() || g_flight.armed) return;
+        if (g_nav_status.mag_count == last) continue;
+        last = g_nav_status.mag_count;
+        samples++;
+        taskENTER_CRITICAL();
+        const float r[3] = { g_nav_status.mag_raw[0], g_nav_status.mag_raw[1], g_nav_status.mag_raw[2] };
+        taskEXIT_CRITICAL();
+        for (int k = 0; k < 3; k++) {
+            if (r[k] < lo[k]) lo[k] = r[k];
+            if (r[k] > hi[k]) hi[k] = r[k];
+        }
+    }
+    /* Erdfeld ca. 0.48 G: jede Achse muss etwa von -0.48 bis +0.48 gelaufen sein */
+    o_str("Bereich x="); o_fix(hi[0] - lo[0], 3); o_str(" y="); o_fix(hi[1] - lo[1], 3);
+    o_str(" z="); o_fix(hi[2] - lo[2], 3); o_str(" G, Werte="); o_u32(samples); o_line();
+    for (int k = 0; k < 3; k++) {
+        if (samples < 500 || hi[k] - lo[k] < 0.7f || hi[k] - lo[k] > 1.4f) {
+            say("ERR nicht alle Richtungen erfasst oder Stoerung in der Naehe, nochmals (nichts geaendert)");
+            return;
+        }
+    }
+    for (int k = 0; k < 3; k++) cfg_edit.nav.mag_offset[k] = 0.5f * (hi[k] + lo[k]);
+    push_config();
+    o_str("mag_offset x="); o_fix(cfg_edit.nav.mag_offset[0], 4);
+    o_str(" y="); o_fix(cfg_edit.nav.mag_offset[1], 4);
+    o_str(" z="); o_fix(cfg_edit.nav.mag_offset[2], 4); o_line();
+    say("OK (dauerhaft erst mit save)");
+}
+
+static void cmd_i2cscan(void)
+{
+    if (refuse_if_armed()) return;
+    if (!g_nav_status.i2c_configured) { say("ERR zuerst: set nav_i2c 1, save, reboot"); return; }
+    nav_scan_result_t r;
+    if (!nav_request_scan(&r)) { say("ERR keine Antwort vom Navigations-Task"); return; }
+    o_str("i2c gefunden: "); o_u32(r.count);
+    for (unsigned k = 0; k < r.count && k < sizeof(r.addr); k++) { o_str(" 0x"); o_hex(r.addr[k], 2); }
+    o_line();
+    say("(erwartet: 0x0D Kompass, 0x76 oder 0x77 Barometer)");
+}
+
 static void cmd_status(void)
 {
     const flight_t *f = &g_flight;
@@ -644,6 +727,9 @@ static void handle_line(char *line)
     else if (!strncmp(line, "motors ", 7)) cmd_motors(line + 7);
     else if (!strcmp(line, "acccal")) cmd_acccal();
     else if (!strcmp(line, "gyrocal")) cmd_gyrocal();
+    else if (!strcmp(line, "nav")) cmd_nav();
+    else if (!strcmp(line, "magcal")) cmd_magcal();
+    else if (!strcmp(line, "i2cscan")) cmd_i2cscan();
     else if (!strcmp(line, "version")) cmd_version();
     else if (!strcmp(line, "params")) cmd_params();
     else if (!strncmp(line, "stream ", 7)) cmd_stream(line + 7);

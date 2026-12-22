@@ -76,6 +76,10 @@ void flight_default_config(flight_config_t *c)
     c->rx_uart = 0.0f;              /* automatisch: der erste UART mit gueltigen CRSF-Paketen */
     c->crsf_telemetry = 1.0f;
 
+    c->gps_uart = 0.0f;             /* Navigation aus: Verhalten wie bisher */
+    c->nav_i2c = 0.0f;
+    c->nav.mag_declination = 3.5f;  /* Schweiz ca. 3-4 Grad Ost [pruefen] */
+
     /* Schalter: oben (>= 1700 us) wie ueblich in Betaflight */
     c->arm_ch = 5.0f;   c->arm_min_us = 1700.0f;   c->arm_max_us = 2100.0f;
     c->angle_ch = 6.0f; c->angle_min_us = 1700.0f; c->angle_max_us = 2100.0f;

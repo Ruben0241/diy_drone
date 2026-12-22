@@ -52,12 +52,16 @@ crsf_result_t crsf_parser_feed(crsf_parser_t *p, uint8_t byte,
                                crsf_link_stats_t *stats);
 /* Telemetrie FC -> Empfaenger -> Fernsteuerung (EdgeTX zeigt sie als Sensoren an).
  * Rueckgabe: Laenge des Pakets in Byte (inkl. Sync und CRC). */
+#define CRSF_FRAMETYPE_GPS          0x02u
 #define CRSF_FRAMETYPE_BATTERY      0x08u
 #define CRSF_FRAMETYPE_FLIGHT_MODE  0x21u
 #define CRSF_TELEMETRY_MAX          32u
 /* Akku: Spannung [V], Strom [A], verbraucht [mAh], Rest [%] */
 uint32_t crsf_build_battery(uint8_t out[CRSF_TELEMETRY_MAX], float volts, float amps,
                             uint32_t mah, uint8_t percent);
+/* GPS: Grad * 1e7, m/s, Grad, m ueber Meer, Satelliten. EdgeTX behaelt die letzte Position */
+uint32_t crsf_build_gps(uint8_t out[CRSF_TELEMETRY_MAX], int32_t lat_e7, int32_t lon_e7,
+                        float speed_mps, float heading_deg, float alt_m, uint8_t sats);
 /* Flugmodus als Text (max. 15 Zeichen), z. B. "ACRO", "ANGL", "!ARM" */
 uint32_t crsf_build_flight_mode(uint8_t out[CRSF_TELEMETRY_MAX], const char *mode);
 

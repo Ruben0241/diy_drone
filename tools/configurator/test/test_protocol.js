@@ -96,6 +96,18 @@ print(r.flights[0].to_dataframe().to_csv(index=False), end='')
   near(r2.flights[0].rows[0][7], 0.25, 1e-9, 'throttle');
 }
 
+function testNav() {
+  console.log('Navigation (logrec.c) gegen buildb_log.py');
+  const file = path.join(BT, 'nav_sample.bin');
+  const f = FC.decodeLog(new Uint8Array(fs.readFileSync(file)));
+  ok(f.flights.length === 1 && f.crcErrors === 0 && f.unknown === 0, 'lesbar');
+  ok(f.flights[0].samples === 1 && f.flights[0].nav.length === 1, 'Anzahl');
+  const n = f.flights[0].nav[0];
+  near(n.lat, 47.5192, 1e-7, 'lat'); near(n.lon, -8.5411, 1e-7, 'lon'); near(n.baro_alt_m, -1.25, 1e-9, 'baro');
+  near(n.vel_d, -0.5, 1e-9, 'vel_d'); near(n.heading_deg, 271.5, 1e-9, 'heading'); near(n.home_dist_m, 123.4, 1e-9, 'dist');
+  near(n.home_bearing_deg, 90, 0, 'bearing'); ok(n.gps_ok && n.home_ok && !n.mag_ok && n.baro_ok, 'flags');
+}
+
 function testSplitter() {
   console.log('Zeilen + Binaerblock (dump)');
   const lines = []; let bin = null;
@@ -152,7 +164,8 @@ async function testMock() {
 }
 
 (async () => {
-  testTelemetry(); testParams(); testLog(); testSplitter(); testInfoAndRates();
+  testTelemetry(); testParams(); testLog(); testNav();
+testSplitter(); testInfoAndRates();
   await testMock();
   console.log(`\n${checks} Pruefungen, ${failures} Fehler`);
   process.exit(failures ? 1 : 0);

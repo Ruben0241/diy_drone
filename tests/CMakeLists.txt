@@ -19,6 +19,9 @@ add_executable(test_core
     ${CORE}/pid.c
     ${CORE}/pt1.c
     ${CORE}/telemetry.c
+    ${CORE}/nav.c
+    ${CORE}/ubx.c
+    ${CORE}/dps310_calc.c
 )
 target_include_directories(test_core PRIVATE ${CORE})
 target_compile_options(test_core PRIVATE -Wall -Wextra -Werror)

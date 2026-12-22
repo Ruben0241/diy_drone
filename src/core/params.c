@@ -91,6 +91,14 @@ static const param_def_t defs[] = {
     { "angle_ch",     F(angle_ch), 0, 16, 0, false },
     { "angle_min_us", F(angle_min_us), 900, 2100, 0, false },
     { "angle_max_us", F(angle_max_us), 900, 2100, 0, false },
+
+    { "gps_uart",     F(gps_uart), 0, 6, 0, false },
+    { "nav_i2c",      F(nav_i2c), 0, 1, 0, false },
+    { "mag_align",    F(nav.mag_align), 0, 7, 0, false },
+    { "mag_offset_x", F(nav.mag_offset[0]), -8, 8, 4, false },
+    { "mag_offset_y", F(nav.mag_offset[1]), -8, 8, 4, false },
+    { "mag_offset_z", F(nav.mag_offset[2]), -8, 8, 4, false },
+    { "mag_declination", F(nav.mag_declination), -30, 30, 1, false },
 };
 
 #define N_DEFS ((int)(sizeof(defs) / sizeof(defs[0])))

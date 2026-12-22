@@ -163,7 +163,7 @@
   FC.StreamSplitter = StreamSplitter;
 
   /* ---------- Flugdaten (src/core/logrec.h) ---------- */
-  const REC = 32, T_DATA = 0xA5, T_HEADER = 0x5A, T_PAD = 0x00;
+  const REC = 32, T_DATA = 0xA5, T_HEADER = 0x5A, T_PAD = 0x00, T_NAV = 0xB6;
 
   const CRC_TABLE = (() => {
     const t = new Uint8Array(256);
@@ -215,12 +215,12 @@
           const f = data[pos + 29];
           h.iterm_relax = !!(f & 1); h.tpa = !!(f & 2); h.runaway_prevention = !!(f & 4);
         }
-        current = { index: flights.length + 1, header: h, rows: [] };
+        current = { index: flights.length + 1, header: h, rows: [], nav: [] };
         flights.push(current);
         continue;
       }
       if (t === T_DATA) {
-        if (!current) { current = { index: flights.length + 1, header: {}, rows: [] }; flights.push(current); }
+        if (!current) { current = { index: flights.length + 1, header: {}, rows: [], nav: [] }; flights.push(current); }
         current.rows.push([
           dv.getUint32(pos + 2, true),                                   // t_us
           dv.getInt16(pos + 6, true) / 10, dv.getInt16(pos + 8, true) / 10, dv.getInt16(pos + 10, true) / 10,
@@ -232,6 +232,19 @@
           dv.getUint16(pos + 28, true) / 1000,                          // vbat
           data[pos + 30],                                                // lq
         ]);
+        continue;
+      }
+      if (t === T_NAV) {                                               // GPS, Kompass, Barometer (10 Hz)
+        const fl = data[pos + 1];
+        if (current) current.nav.push({
+          t_us: dv.getUint32(pos + 2, true),
+          gps_ok: !!(fl & 1), home_ok: !!(fl & 2), mag_ok: !!(fl & 4), baro_ok: !!(fl & 8),
+          lat: dv.getInt32(pos + 6, true) / 1e7, lon: dv.getInt32(pos + 10, true) / 1e7,
+          gps_alt_m: dv.getInt16(pos + 14, true) / 10, baro_alt_m: dv.getInt16(pos + 16, true) / 100,
+          vel_n: dv.getInt16(pos + 18, true) / 100, vel_e: dv.getInt16(pos + 20, true) / 100, vel_d: dv.getInt16(pos + 22, true) / 100,
+          heading_deg: dv.getUint16(pos + 24, true) / 10, sats: data[pos + 26], h_acc_m: data[pos + 27] / 10,
+          home_dist_m: dv.getUint16(pos + 28, true) / 10, home_bearing_deg: data[pos + 30] * 2,
+        });
         continue;
       }
       unknown++;

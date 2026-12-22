@@ -35,12 +35,16 @@ typedef struct {
 static rx_port_t ports[RX_UART_PORTS];
 static volatile uint32_t overruns;
 static int locked = -1;
+static int gps = -1;           /* Index des GPS-UART, -1 = keiner */
 
 static volatile uint8_t  tx_ring[TX_SIZE];
 static volatile uint32_t tx_head, tx_tail;
 
 int rx_uart_number(int index) { return (index >= 0 && index < RX_UART_PORTS) ? hw[index].number : 0; }
-bool rx_uart_active(int index) { return index >= 0 && index < RX_UART_PORTS && ports[index].active; }
+bool rx_uart_active(int index)
+{
+    return index >= 0 && index < RX_UART_PORTS && index != gps && ports[index].active;
+}
 
 static void open_port(int i, uint32_t baud, bool with_tx)
 {
@@ -75,6 +79,7 @@ void rx_uart_init(int uart, uint32_t baud)
 {
     locked = -1;
     for (int i = 0; i < RX_UART_PORTS; i++) {
+        if (i == gps) continue;
         if (uart == 0) {
             open_port(i, baud, false);            /* Suche: nur empfangen */
         } else if (hw[i].number == uart) {
@@ -86,9 +91,9 @@ void rx_uart_init(int uart, uint32_t baud)
 
 void rx_uart_lock(int index)
 {
-    if (index < 0 || index >= RX_UART_PORTS || locked == index) return;
+    if (index < 0 || index >= RX_UART_PORTS || index == gps || locked == index) return;
     for (int i = 0; i < RX_UART_PORTS; i++) {
-        if (i != index && ports[i].active) close_port(i);
+        if (i != index && i != gps && ports[i].active) close_port(i);
     }
     /* Sender dazuschalten (fuer die Telemetrie) */
     const uart_hw_t *h = &hw[index];
@@ -117,6 +122,42 @@ bool rx_uart_write(const uint8_t *data, uint32_t len)
     }
     hw[locked].regs->CR1 |= USART_CR1_TXEIE;      /* Interrupt holt die Bytes ab */
     return true;
+}
+
+/* ---------- GPS ---------- */
+
+void gps_uart_reserve(int uart)
+{
+    gps = -1;
+    for (int i = 0; i < RX_UART_PORTS; i++) {
+        if (uart != 0 && hw[i].number == uart) gps = i;
+    }
+}
+
+bool gps_uart_open(uint32_t baud)
+{
+    if (gps < 0) return false;
+    if (ports[gps].active) close_port(gps);
+    open_port(gps, baud, true);
+    return true;
+}
+
+bool gps_uart_read(uint8_t *byte)
+{
+    return gps >= 0 && rx_uart_read(gps, byte);
+}
+
+void gps_uart_write(const uint8_t *data, uint32_t len)
+{
+    if (gps < 0 || !ports[gps].active) return;
+    USART_TypeDef *u = hw[gps].regs;
+    for (uint32_t k = 0; k < len; k++) {
+        const uint32_t t0 = micros();
+        while (!(u->ISR & USART_ISR_TXE) && micros() - t0 < 5000u) { }
+        u->TDR = data[k];
+    }
+    const uint32_t t0 = micros();
+    while (!(u->ISR & USART_ISR_TC) && micros() - t0 < 5000u) { }
 }
 
 uint32_t rx_uart_overruns(void)

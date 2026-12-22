@@ -77,6 +77,24 @@ def test_flights_crc_and_end():
     assert res.crc_errors == 1
 
 
+def test_nav_records_from_firmware_code():
+    p = ROOT / "build-tests" / "nav_sample.bin"
+    if not p.exists():
+        print("  (uebersprungen: zuerst Host-Tests laufen lassen)")
+        return
+    res = bl.decode(p.read_bytes())
+    assert res.crc_errors == 0 and res.unknown == 0
+    f = res.flights[0]
+    assert len(f.rows) == 1                               # Navigation stoert die Flugdaten nicht
+    n = f.nav_dataframe().iloc[0]
+    assert abs(n.lat - 47.5192) < 1e-7 and abs(n.lon + 8.5411) < 1e-7
+    assert abs(n.gps_alt_m - 420.5) < 1e-6 and abs(n.baro_alt_m + 1.25) < 1e-6
+    assert abs(n.vel_n - 1.5) < 1e-6 and abs(n.vel_e + 2.0) < 1e-6 and abs(n.vel_d + 0.5) < 1e-6
+    assert abs(n.heading_deg - 271.5) < 1e-6 and n.sats == 14 and abs(n.h_acc_m - 1.2) < 1e-6
+    assert abs(n.home_dist_m - 123.4) < 1e-6 and n.home_bearing_deg == 90
+    assert n.gps_ok and n.home_ok and not n.mag_ok and n.baro_ok
+
+
 def test_csv_works_with_analysis():
     blob = header_rec() + b"".join(data_rec(i * 1000, sp_roll=i % 300, gyro_roll=i % 300)
                                    for i in range(3000))

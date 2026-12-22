@@ -7,6 +7,7 @@
  *   control    4 (hoch)    Gyro Data-Ready     IMU lesen, Lage, PID, Mischer, DShot
  *   rx         3           1 kHz               CRSF-Bytes auswerten, Failsafe-Zeit
  *   log        2           Queue               Flugdaten in den 16-MB-Flash (nur armed)
+ *   nav        2           5 ms                GPS, Kompass, Barometer (nur wenn eingeschaltet, nur messen)
  *   usbd       2           USB-Ereignisse      TinyUSB
  *   cli        1           Eingabe             Befehle ueber USB (info, dump, erase, ...)
  *   status     1 (tief)    10 Hz               LEDs, Summer, Akkuspannung
@@ -230,11 +231,18 @@ static void control_task(void *arg)
 
 /* ---------- Empfaenger-Task ---------- */
 
-static void send_telemetry(bool battery)
+static void send_telemetry(int kind)
 {
     uint8_t fr[CRSF_TELEMETRY_MAX];
     uint32_t n;
-    if (battery) {
+    if (kind == 2) {
+        nav_t nav;
+        nav_snapshot(&nav);
+        if (!nav.gps_ok) return;              /* Funke behaelt die letzte gute Position */
+        n = crsf_build_gps(fr, nav.gps.lat_e7, nav.gps.lon_e7, nav.gps.speed_mps,
+                           nav.mag_ok ? nav.heading_deg : nav.gps.course_deg,
+                           nav.gps.alt_msl_m, nav.gps.sats);
+    } else if (kind == 0) {
         const float v = g_vbat_volts;
         const int cells = g_battery_cells ? g_battery_cells : tlm_battery_cells(v);
         n = crsf_build_battery(fr, v, 0.0f, 0, (uint8_t)tlm_battery_percent_cells(v, cells));
@@ -265,11 +273,11 @@ static void rx_task(void *arg)
     uint16_t ch[CRSF_NUM_CHANNELS];
     crsf_link_stats_t stats;
     TickType_t wake = xTaskGetTickCount(), last_tlm = wake;
-    bool tlm_battery = true;
+    int tlm_kind = 0;                          /* 0 Akku, 1 Flugmodus, 2 GPS */
 
     for (;;) {
         for (int i = 0; i < RX_UART_PORTS; i++) {
-            if (locked >= 0 && i != locked) continue;
+            if (locked >= 0 ? i != locked : !rx_uart_active(i)) continue;
             uint8_t b;
             while (rx_uart_read(i, &b)) {
                 const crsf_result_t r = crsf_parser_feed(&parser[i], b, ch, &stats);
@@ -299,8 +307,8 @@ static void rx_task(void *arg)
             const TickType_t now = xTaskGetTickCount();
             if (g_flight.cfg.crsf_telemetry >= 0.5f && now - last_tlm >= pdMS_TO_TICKS(TELEMETRY_MS)) {
                 last_tlm = now;
-                send_telemetry(tlm_battery);
-                tlm_battery = !tlm_battery;
+                send_telemetry(tlm_kind);
+                tlm_kind = (tlm_kind + 1) % (g_nav_status.gps_configured ? 3 : 2);
             }
         }
         vTaskDelayUntil(&wake, 1);
@@ -363,8 +371,12 @@ static void log_task(void *arg)
         logrec_encode_data(&d, rec);
 
         xSemaphoreTake(g_flash_mutex, portMAX_DELAY);
-        if (armed && !was_armed) write_header();  /* Beginn eines Flugs */
+        if (armed && !was_armed) {                /* Beginn eines Flugs */
+            write_header();
+            if (g_nav_log_queue) xQueueReset(g_nav_log_queue);
+        }
         bb_append(&g_blackbox, rec);
+        if (g_nav_log_queue && xQueueReceive(g_nav_log_queue, rec, 0) == pdTRUE) bb_append(&g_blackbox, rec);
         if (!armed) bb_flush(&g_blackbox);       /* Ende eines Flugs: Seite abschliessen */
         xSemaphoreGive(g_flash_mutex);
         was_armed = armed;
@@ -490,6 +502,9 @@ int main(void)
         g_cfg_from_flash = config_store_load(&boot_cfg) > 0;
     }
     /* Empfaenger: fest eingestellter UART oder automatische Suche (rx_uart = 0) */
+    /* Der Empfaenger hat Vorrang: gleicher UART fuer beide -> kein GPS */
+    if (boot_cfg.gps_uart == boot_cfg.rx_uart) boot_cfg.gps_uart = 0.0f;
+    gps_uart_reserve((int)boot_cfg.gps_uart);
     rx_uart_init((int)boot_cfg.rx_uart, CRSF_BAUDRATE);
 
     icm42688_drdy_callback = on_gyro_drdy;
@@ -505,6 +520,7 @@ int main(void)
     xTaskCreate(rx_task,      "rx",      512,  NULL, 3, NULL);
     xTaskCreate(log_task,     "log",     768,  NULL, 2, NULL);
     xTaskCreate(status_task,  "status",  512,  NULL, 1, NULL);
+    nav_task_start(&boot_cfg);
     usb_cli_start();
 
     vTaskStartScheduler();

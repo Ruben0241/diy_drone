@@ -20,6 +20,7 @@
 #include "crsf.h"
 #include "mahony.h"
 #include "mixer.h"
+#include "nav.h"
 #include "pid.h"
 #include "pt1.h"
 #include "util.h"
@@ -95,6 +96,11 @@ typedef struct {
     float arm_ch, arm_min_us, arm_max_us;
     float angle_ch, angle_min_us, angle_max_us;
     float crsf_telemetry;          /* 1 = Akkuspannung an die Fernsteuerung senden */
+
+    /* Navigation (Return Home, Stufe 1: nur messen und aufzeichnen). Wirkt nicht auf den Flug */
+    float gps_uart;                /* 0 = kein GPS, sonst UART (GEP-M10-DQ: 4). Neustart noetig */
+    float nav_i2c;                 /* 1 = Kompass und Barometer an SCL/SDA. Neustart noetig */
+    nav_config_t nav;
 } flight_config_t;
 
 /* Gruende, warum nicht gearmt werden kann (Bitmaske flight_t.arm_block, wie Betaflight

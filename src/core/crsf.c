@@ -129,6 +129,25 @@ uint32_t crsf_build_battery(uint8_t out[CRSF_TELEMETRY_MAX], float volts, float 
     return finish_frame(out, 8);
 }
 
+uint32_t crsf_build_gps(uint8_t out[CRSF_TELEMETRY_MAX], int32_t lat_e7, int32_t lon_e7,
+                        float speed_mps, float heading_deg, float alt_m, uint8_t sats)
+{
+    const uint32_t la = (uint32_t)lat_e7, lo = (uint32_t)lon_e7;
+    const uint16_t v = (uint16_t)constrainf(speed_mps * 36.0f + 0.5f, 0.0f, 65535.0f);   /* 0.1 km/h */
+    const uint16_t h = (uint16_t)constrainf(heading_deg * 100.0f + 0.5f, 0.0f, 35999.0f);
+    const uint16_t a = (uint16_t)constrainf(alt_m + 1000.5f, 0.0f, 65535.0f);
+    out[2] = CRSF_FRAMETYPE_GPS;
+    for (int k = 0; k < 4; k++) {
+        out[3 + k] = (uint8_t)(la >> (24 - 8 * k));
+        out[7 + k] = (uint8_t)(lo >> (24 - 8 * k));
+    }
+    out[11] = (uint8_t)(v >> 8); out[12] = (uint8_t)v;
+    out[13] = (uint8_t)(h >> 8); out[14] = (uint8_t)h;
+    out[15] = (uint8_t)(a >> 8); out[16] = (uint8_t)a;
+    out[17] = sats;
+    return finish_frame(out, 15);
+}
+
 uint32_t crsf_build_flight_mode(uint8_t out[CRSF_TELEMETRY_MAX], const char *mode)
 {
     uint32_t n = 0;

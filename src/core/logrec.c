@@ -68,6 +68,28 @@ void logrec_encode_header(const logrec_header_t *h, uint8_t out[LOGREC_SIZE])
     finish(out);
 }
 
+static uint16_t i16(float x) { return (uint16_t)(int16_t)round_clamp(x, -32768, 32767); }
+
+void logrec_encode_nav(const nav_t *n, uint32_t t_us, uint8_t out[LOGREC_SIZE])
+{
+    memset(out, 0, LOGREC_SIZE);
+    out[0] = LOGREC_TYPE_NAV;
+    out[1] = (uint8_t)((n->gps_ok ? 1u : 0u) | (n->home_ok ? 2u : 0u) |
+                       (n->mag_ok ? 4u : 0u) | (n->baro_ok ? 8u : 0u));
+    put_u32(&out[2], t_us);
+    put_u32(&out[6], (uint32_t)n->gps.lat_e7);
+    put_u32(&out[10], (uint32_t)n->gps.lon_e7);
+    put_u16(&out[14], i16(n->gps.alt_msl_m * 10.0f));
+    put_u16(&out[16], i16(n->baro_alt_m * 100.0f));
+    for (int k = 0; k < 3; k++) put_u16(&out[18 + 2 * k], i16(n->gps.vel_ned[k] * 100.0f));
+    put_u16(&out[24], (uint16_t)round_clamp(n->heading_deg * 10.0f, 0, 3600));
+    out[26] = n->gps.sats;
+    out[27] = (uint8_t)round_clamp(n->gps.h_acc_m * 10.0f, 0, 255);
+    put_u16(&out[28], (uint16_t)round_clamp(n->home_dist_m * 10.0f, 0, 65535));
+    out[30] = (uint8_t)round_clamp(n->home_bearing_deg * 0.5f, 0, 180);
+    finish(out);
+}
+
 void logrec_encode_pad(uint8_t out[LOGREC_SIZE])
 {
     memset(out, 0, LOGREC_SIZE);

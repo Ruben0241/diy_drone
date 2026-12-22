@@ -24,3 +24,10 @@ void     rx_uart_lock(int index);
 /* Telemetrie senden (nur am eingerasteten UART, nicht blockierend). false = Puffer voll */
 bool     rx_uart_write(const uint8_t *data, uint32_t len);
 uint32_t rx_uart_overruns(void);
+
+/* GPS an einem eigenen UART. Zuerst gps_uart_reserve() (vor rx_uart_init), damit die
+ * Empfaengersuche diesen UART auslaesst. rx_uart_active() liefert fuer ihn immer false. */
+void     gps_uart_reserve(int uart);          /* 0 = kein GPS */
+bool     gps_uart_open(uint32_t baud);        /* auch zum Wechseln der Baudrate; false = kein UART */
+bool     gps_uart_read(uint8_t *byte);
+void     gps_uart_write(const uint8_t *data, uint32_t len);   /* blockierend, bis alles gesendet ist */

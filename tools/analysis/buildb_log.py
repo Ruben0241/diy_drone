@@ -16,8 +16,10 @@ import pandas as pd
 
 REC = 32
 TYPE_DATA, TYPE_HEADER, TYPE_PAD, TYPE_ERASED = 0xA5, 0x5A, 0x00, 0xFF
+TYPE_NAV = 0xB6                                          # GPS, Kompass, Barometer (10 Hz)
 DATA_STRUCT = struct.Struct("<BBI3h3h4HHHB")      # ohne CRC (31 Byte)
 HEADER_STRUCT = struct.Struct("<BBIHH9BHBB")       # 23 Byte (Version 1)
+NAV_STRUCT = struct.Struct("<BBI2i2h3hHBBHB")        # ohne CRC (31 Byte)
 HEADER_V2_EXTRA = struct.Struct("<3HB")             # Byte 23..29: Feedforward, Flags (Version 2)
 
 
@@ -45,6 +47,21 @@ class Flight:
     index: int
     header: dict
     rows: list = field(default_factory=list)
+    nav_rows: list = field(default_factory=list)
+
+    def nav_dataframe(self) -> pd.DataFrame:
+        """GPS, Kompass und Barometer (10 Hz), leer ohne Navigation. Winkel: 0 = Nord, im Uhrzeigersinn."""
+        raw = pd.DataFrame(self.nav_rows, columns=[
+            "t_us", "flags", "lat", "lon", "gps_alt_m", "baro_alt_m", "vel_n", "vel_e", "vel_d",
+            "heading_deg", "sats", "h_acc_m", "home_dist_m", "home_bearing_deg"]).astype(float)
+        for c, k in {"lat": 1e-7, "lon": 1e-7, "gps_alt_m": 0.1, "baro_alt_m": 0.01, "vel_n": 0.01,
+                     "vel_e": 0.01, "vel_d": 0.01, "heading_deg": 0.1, "h_acc_m": 0.1,
+                     "home_dist_m": 0.1, "home_bearing_deg": 2.0}.items():
+            raw[c] = raw[c] * k
+        flags = raw.pop("flags").astype(int)
+        for bit, name in enumerate(("gps_ok", "home_ok", "mag_ok", "baro_ok")):
+            raw[name] = (flags // (1 << bit)) % 2 == 1
+        return raw
 
     def to_dataframe(self) -> pd.DataFrame:
         cols = ["t_us", "flags", "sp_roll", "sp_pitch", "sp_yaw", "gyro_roll", "gyro_pitch",
@@ -112,6 +129,11 @@ def decode(data: bytes) -> DecodeResult:
             # Reihenfolge wie Flight.to_dataframe: t, flags, sp*3, gyro*3, m*4, thr, vbat, lq
             current.rows.append((v[2], v[1], *v[3:6], *v[6:9], *v[9:13], v[13], v[14], v[15]))
             continue
+        if t == TYPE_NAV:
+            if current is not None:
+                v = NAV_STRUCT.unpack_from(rec)
+                current.nav_rows.append((v[2], v[1], *v[3:]))
+            continue
         unknown += 1
     return DecodeResult(flights=flights, crc_errors=crc_err, unknown=unknown, bytes_used=pos)
 
@@ -129,6 +151,8 @@ def write_csvs(result: DecodeResult, out_dir: str | Path, prefix: str) -> list[P
         name = f"{prefix}_B_{f.index:02d}"
         p = out / f"{name}.csv"
         df.to_csv(p, index=False)
+        if f.nav_rows:                                   # eigene Datei, die Spalten des Fluglogs bleiben gleich
+            f.nav_dataframe().to_csv(out / f"{name}_nav.csv", index=False)
         meta = dict(f.header)
         meta["samples"] = int(len(df))
         meta["duration_s"] = float((df.t_us.iloc[-1] - df.t_us.iloc[0]) % (1 << 32) / 1e6)

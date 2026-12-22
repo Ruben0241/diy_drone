@@ -32,6 +32,21 @@
  *   30     reserviert (0)
  *   31     CRC8
  *
+ * Navigation (Typ 0xB6), 10 Hz, nur wenn GPS oder Kompass/Barometer eingeschaltet sind:
+ *   0      Typ 0xB6
+ *   1      Flags: Bit0 GPS brauchbar, Bit1 Startpunkt gesetzt, Bit2 Kompass, Bit3 Barometer
+ *   2..5   Zeit [us], uint32
+ *   6..13  Breite, Laenge [Grad * 1e7], int32
+ *   14..15 GPS-Hoehe ueber Meer [0.1 m], int16
+ *   16..17 Barometer-Hoehe ueber Start [cm], int16
+ *   18..23 Geschwindigkeit Nord, Ost, unten [cm/s], int16
+ *   24..25 Kompasskurs [0.1 Grad], uint16
+ *   26     Satelliten, uint8
+ *   27     horizontale Genauigkeit [0.1 m], uint8 (255 = schlechter)
+ *   28..29 Distanz zum Startpunkt [0.1 m], uint16
+ *   30     Richtung zum Startpunkt [2 Grad], uint8
+ *   31     CRC8
+ *
  * Fuellsatz (Typ 0x00): fuellt beim Disarmen den Rest der Flash-Seite.
  * 0xFF am Satzanfang = geloeschter Flash = Ende der Daten.
  */
@@ -39,10 +54,12 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "nav.h"
 
 #define LOGREC_SIZE         32u
 #define LOGREC_TYPE_DATA    0xA5u
 #define LOGREC_TYPE_HEADER  0x5Au
+#define LOGREC_TYPE_NAV     0xB6u
 #define LOGREC_TYPE_PAD     0x00u
 #define LOGREC_TYPE_ERASED  0xFFu
 #define LOGREC_VERSION      2u
@@ -77,5 +94,6 @@ typedef struct {
 uint8_t logrec_crc8(const uint8_t *data, uint32_t len);
 void    logrec_encode_data(const logrec_data_t *d, uint8_t out[LOGREC_SIZE]);
 void    logrec_encode_header(const logrec_header_t *h, uint8_t out[LOGREC_SIZE]);
+void    logrec_encode_nav(const nav_t *n, uint32_t t_us, uint8_t out[LOGREC_SIZE]);
 void    logrec_encode_pad(uint8_t out[LOGREC_SIZE]);
 bool    logrec_crc_ok(const uint8_t rec[LOGREC_SIZE]);

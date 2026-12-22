@@ -18,6 +18,9 @@
 #include "pid.h"
 #include "rates.h"
 #include "telemetry.h"
+#include "nav.h"
+#include "ubx.h"
+#include "dps310_calc.h"
 #include <stdlib.h>
 
 static int failures = 0;
@@ -1070,6 +1073,234 @@ static void test_blackbox(void)
     CHECK(bb2.full);
 }
 
+/* ---------- Navigation ---------- */
+
+static void le32(uint8_t *p, int32_t v)
+{
+    for (int k = 0; k < 4; k++) p[k] = (uint8_t)((uint32_t)v >> (8 * k));
+}
+
+static int ubx_pvt_frame(uint8_t f[100], int32_t lat, int32_t lon, uint8_t sats)
+{
+    memset(f, 0, 100);
+    f[0] = 0xB5; f[1] = 0x62; f[2] = 0x01; f[3] = 0x07; f[4] = 92;
+    uint8_t *b = &f[6];
+    le32(&b[0], 123456); b[20] = 3; b[21] = 1; b[23] = sats;
+    le32(&b[24], lon); le32(&b[28], lat); le32(&b[36], 420500); le32(&b[40], 1200); le32(&b[44], 2100);
+    le32(&b[48], 1500); le32(&b[52], -2000); le32(&b[56], -500); le32(&b[60], 2500); le32(&b[64], 30686900);
+    uint8_t ca = 0, cb = 0;
+    for (int k = 2; k < 98; k++) { ca = (uint8_t)(ca + f[k]); cb = (uint8_t)(cb + ca); }
+    f[98] = ca; f[99] = cb;
+    return 100;
+}
+
+static void test_ubx(void)
+{
+    printf("GPS (UBX)\n");
+    ubx_parser_t p;
+    gps_fix_t fix;
+    ubx_parser_init(&p);
+    uint8_t f[100];
+    const int n = ubx_pvt_frame(f, 475192000, -85411000, 14);
+    int got = 0;
+    const char *nmea = "$GNRMC,123519,A,4807.038,N*6A\r\n\xB5\xB5";      /* Text und halbes Sync davor */
+    for (const char *c = nmea; *c; c++) got += ubx_parser_feed(&p, (uint8_t)*c, &fix);
+    CHECK(got == 0);
+    for (int i = 0; i < n; i++) got += ubx_parser_feed(&p, f[i], &fix);
+    CHECK(got == 1);
+    CHECK(fix.lat_e7 == 475192000 && fix.lon_e7 == -85411000);
+    CHECK(fix.fix_ok && fix.fix_type == 3 && fix.sats == 14);
+    CHECK_NEAR(fix.alt_msl_m, 420.5, 1e-3);
+    CHECK_NEAR(fix.h_acc_m, 1.2, 1e-6);
+    CHECK_NEAR(fix.vel_ned[1], -2.0, 1e-6);
+    CHECK_NEAR(fix.course_deg, 306.869, 1e-3);
+
+    /* jedes einzelne gekippte Bit wird erkannt, danach laeuft der Parser weiter */
+    int wrong = 0;
+    for (int i = 2; i < n; i++) {
+        uint8_t bad[100];
+        memcpy(bad, f, 100);
+        bad[i] ^= 0x10;
+        ubx_parser_init(&p);
+        for (int k = 0; k < n; k++) wrong += ubx_parser_feed(&p, bad[k], &fix);
+    }
+    CHECK(wrong == 0);
+    /* unbekanntes, zu langes Paket: kein Schreiben ueber den Puffer, danach wieder gueltig */
+    ubx_parser_init(&p);
+    const uint8_t longhdr[] = { 0xB5, 0x62, 0x0A, 0x04, 0x00, 0x04 };       /* 1024 Byte */
+    for (unsigned k = 0; k < sizeof(longhdr); k++) ubx_parser_feed(&p, longhdr[k], &fix);
+    for (int k = 0; k < 1026; k++) ubx_parser_feed(&p, 0xAA, &fix);
+    got = 0;
+    for (int k = 0; k < n; k++) got += ubx_parser_feed(&p, f[k], &fix);
+    CHECK(got == 1);
+
+    /* Einstellpaket: gueltige Pruefsumme, Laenge, Baudrate */
+    uint8_t cfg[UBX_CONFIG_MAX];
+    const uint32_t cn = ubx_build_config(cfg);
+    CHECK(cn <= UBX_CONFIG_MAX && cn == 6u + (cfg[4] | (cfg[5] << 8)) + 2u);
+    ubx_parser_init(&p);
+    for (uint32_t k = 0; k < cn; k++) ubx_parser_feed(&p, cfg[k], &fix);
+    CHECK(p.frames_ok == 1 && p.crc_errors == 0);
+    CHECK(cfg[10] == 0x01 && cfg[13] == 0x40 && cfg[14] == 0x00 && cfg[15] == 0xC2 && cfg[16] == 0x01);
+}
+
+/* Feldvektor im Koerpersystem fuer Kurs/Neigung (Umkehrung von nav_on_mag) */
+static void mag_for(float heading, float roll, float pitch, float out[3])
+{
+    const double h = heading * M_PI / 180, r = roll * M_PI / 180, p = pitch * M_PI / 180;
+    const double hor = 0.21, down = 0.43;                    /* Schweiz: ca. 64 Grad Inklination */
+    const double lx = hor * cos(h), ly = hor * sin(h), lz = -down;
+    /* Ry(-p), dann Rx(-r) */
+    const double x = lx * cos(p) - lz * sin(p), z1 = lx * sin(p) + lz * cos(p);
+    out[0] = (float)x;
+    out[1] = (float)(ly * cos(r) + z1 * sin(r));
+    out[2] = (float)(-ly * sin(r) + z1 * cos(r));
+}
+
+static void test_nav(void)
+{
+    printf("Navigation\n");
+    float d, b;
+    /* 0.001 Grad Breite = 111.32 m, Laenge bei 47.5 Grad x cos */
+    nav_distance_bearing(475000000, 85000000, 475010000, 85000000, &d, &b);
+    CHECK_NEAR(d, 111.32, 0.05); CHECK_NEAR(b, 0.0, 0.01);
+    nav_distance_bearing(475000000, 85000000, 475000000, 85010000, &d, &b);
+    CHECK_NEAR(d, 111.32 * cos(47.5 * M_PI / 180), 0.05); CHECK_NEAR(b, 90.0, 0.01);
+    nav_distance_bearing(475000000, 85000000, 474990000, 84990000, &d, &b);
+    CHECK(b > 180.0f && b < 270.0f);
+    nav_distance_bearing(0, 1799999000, 0, -1799999000, &d, &b);              /* ueber die Datumsgrenze */
+    CHECK_NEAR(d, 22.26, 0.05); CHECK_NEAR(b, 90.0, 0.01);
+    /* 1 cm Aufloesung bleibt erhalten (float allein koennte das nicht) */
+    nav_distance_bearing(475000000, 85000000, 475000001, 85000000, &d, &b);
+    CHECK_NEAR(d, 0.0111, 0.0005);
+
+    /* Kurs in allen Richtungen, auch geneigt; gegen die Rotation der Lageschaetzung geprueft */
+    nav_t n;
+    nav_config_t c;
+    memset(&c, 0, sizeof(c));
+    nav_init(&n);
+    float worst = 0;
+    for (int h = 0; h < 360; h += 15) for (int r = -40; r <= 40; r += 20) for (int p = -40; p <= 40; p += 20) {
+        float m[3];
+        mag_for((float)h, (float)r, (float)p, m);
+        nav_on_mag(&n, &c, m, (float)r, (float)p, 10);
+        float e = fabsf(n.heading_deg - (float)h);
+        if (e > 180) e = 360 - e;
+        if (e > worst) worst = e;
+    }
+    CHECK(worst < 0.01f);
+    /* gleiche Drehrichtung wie mahony: Schwerkraft muss nach dem Zurueckdrehen nach oben zeigen */
+    {
+        mahony_t a;
+        mahony_init(&a, 5.0f, 0);
+        const float ax = 0.3f, ay = -0.2f, az = 0.93f;
+        for (int k = 0; k < 20000; k++) mahony_update(&a, 0, 0, 0, ax, ay, az, true, 0.001f);
+        float r, p, y;
+        mahony_get_euler_deg(&a, &r, &p, &y);
+        const float g[3] = { ax, ay, az };                    /* "Feld" parallel zur Schwerkraft + Nord */
+        nav_on_mag(&n, &c, g, r, p, 10);
+        const float rr = r * DEG2RAD, pp = p * DEG2RAD;
+        const float y1 = ay * cosf(rr) - az * sinf(rr), z1 = ay * sinf(rr) + az * cosf(rr);
+        CHECK_NEAR(y1, 0, 1e-3); CHECK_NEAR(ax * cosf(pp) + z1 * sinf(pp), 0, 1e-3);
+    }
+    /* Einbaurichtung: jede Ausrichtung ist eine echte Drehung, Korrektur vor der Drehung */
+    for (int al = 0; al < 8; al++) {
+        const float ex[3] = { 1, 0, 0 }, ey[3] = { 0, 1, 0 }, ez[3] = { 0, 0, 1 };
+        float X[3], Y[3], Z[3];
+        nav_align_mag(al, ex, X); nav_align_mag(al, ey, Y); nav_align_mag(al, ez, Z);
+        const float det = X[0] * (Y[1] * Z[2] - Y[2] * Z[1]) - Y[0] * (X[1] * Z[2] - X[2] * Z[1])
+                        + Z[0] * (X[1] * Y[2] - X[2] * Y[1]);
+        CHECK_NEAR(det, 1.0, 1e-6);
+    }
+    c.mag_offset[0] = 0.1f; c.mag_declination = 3.5f;
+    const float north[3] = { 0.31f, 0, -0.43f };
+    nav_on_mag(&n, &c, north, 0, 0, 10);
+    CHECK_NEAR(n.heading_deg, 3.5, 1e-3);
+
+    /* Barometer: Umrechnung mit Beispielkoeffizienten, Hoehe */
+    const uint8_t cb[18] = { 0x0C, 0xDE, 0xFE, 0x14, 0xF8, 0x4F, 0x34, 0x6E, 0xF4, 0x4A, 0x04, 0x6D,
+                             0xD8, 0xC4, 0x00, 0x53, 0xFB, 0x0E };
+    dps310_coef_t k;
+    dps310_parse_coef(cb, &k);
+    CHECK(k.c0 == 205 && k.c1 == -258 && k.c00 == 85892 && k.c10 == -52114);
+    CHECK(k.c01 == -2998 && k.c11 == 1133 && k.c20 == -10044 && k.c21 == 83 && k.c30 == -1266);
+    const uint8_t raw[6] = { 0xFF, 0x05, 0xE4, 0x04, 0xD8, 0x00 };           /* P = -64028, T = 317440 */
+    float pa, tc;
+    dps310_compensate(&k, raw, &pa, &tc);
+    const double P = -64028.0 / 253952, T = 317440.0 / 253952;
+    CHECK_NEAR(pa, 85892 + P * (-52114 + P * (-10044 + P * -1266)) + T * -2998 + T * P * (1133 + P * 83), 0.05);
+    CHECK_NEAR(tc, 102.5 - 258 * T, 1e-3);
+    CHECK_NEAR(baro_altitude_m(101325, 101325), 0, 1e-6);
+    CHECK_NEAR(baro_altitude_m(100129, 101325), 100.0, 0.5);
+
+    /* Startpunkt nur beim Armen mit guter Position */
+    ubx_parser_t up;
+    gps_fix_t fix;
+    uint8_t f[100];
+    ubx_parser_init(&up);
+    ubx_pvt_frame(f, 475192000, 85411000, 6);
+    for (int i = 0; i < 100; i++) ubx_parser_feed(&up, f[i], &fix);
+    nav_init(&n);
+    nav_update(&n, false, 0);
+    CHECK(!n.gps_ok && !n.home_ok && !n.mag_ok && !n.baro_ok);
+    nav_on_gps(&n, &fix, 100);
+    nav_update(&n, false, 110);
+    CHECK(n.gps_ok && !n.home_ok);
+    nav_update(&n, true, 120);
+    CHECK(!n.home_ok);                                       /* 6 Satelliten sind zu wenig */
+    fix.sats = 14;
+    nav_on_gps(&n, &fix, 200);
+    nav_update(&n, true, 210);
+    CHECK(!n.home_ok);                                       /* in der Luft wird nicht nachgeholt */
+    nav_update(&n, false, 220);
+    nav_update(&n, true, 230);
+    CHECK(n.home_ok && n.home_lat_e7 == 475192000);
+    fix.lat_e7 += 10000;                                     /* 111 m nach Norden geflogen */
+    nav_on_gps(&n, &fix, 300);
+    nav_update(&n, true, 310);
+    CHECK_NEAR(n.home_dist_m, 111.32, 0.05); CHECK_NEAR(n.home_bearing_deg, 180, 0.01);
+    nav_update(&n, true, 900);
+    CHECK(!n.gps_ok && n.home_ok);                           /* GPS weg: Startpunkt bleibt */
+    /* Bodendruck wird beim Armen eingefroren, Unsinn verworfen */
+    nav_init(&n);
+    for (int i = 0; i < 200; i++) nav_on_baro(&n, 96000, 20, false, 10);
+    nav_on_baro(&n, 95886, 20, true, 20);
+    CHECK_NEAR(n.baro_alt_m, 9.95, 0.2);
+    const float before = n.baro_alt_m;
+    nav_on_baro(&n, NAN, 20, true, 30); nav_on_baro(&n, 0, 20, true, 30);
+    CHECK(n.baro_alt_m == before);
+
+    /* GPS-Telemetrie an die Funke */
+    uint8_t fr[CRSF_TELEMETRY_MAX];
+    CHECK(crsf_build_gps(fr, 475192000, -85411000, 10.0f, 271.5f, 420.0f, 14) == 19);
+    CHECK(fr[1] == 17 && fr[2] == 0x02 && fr[17] == 14 && fr[18] == crsf_crc8(&fr[2], 16));
+    CHECK((int32_t)(((uint32_t)fr[7] << 24) | ((uint32_t)fr[8] << 16) | ((uint32_t)fr[9] << 8) | fr[10]) == -85411000);
+    CHECK(((fr[11] << 8) | fr[12]) == 360 && ((fr[13] << 8) | fr[14]) == 27150 && ((fr[15] << 8) | fr[16]) == 1420);
+
+    /* Navigation ist ab Werk aus */
+    flight_config_t def;
+    flight_default_config(&def);
+    CHECK(def.gps_uart == 0.0f && def.nav_i2c == 0.0f);
+
+    /* Beispiel fuer die Log-Leser (Python, JavaScript) */
+    nav_t s;
+    nav_init(&s);
+    s.gps = fix;
+    s.gps.lat_e7 = 475192000; s.gps.lon_e7 = -85411000; s.gps_ok = s.home_ok = s.baro_ok = true;
+    s.baro_alt_m = -1.25f; s.heading_deg = 271.5f; s.home_dist_m = 123.4f; s.home_bearing_deg = 90.0f;
+    FILE *fp = sample_file("nav_sample.bin");
+    if (fp) {
+        logrec_header_t h;
+        logrec_data_t dr;
+        memset(&h, 0, sizeof(h)); memset(&dr, 0, sizeof(dr));
+        uint8_t rec[LOGREC_SIZE];
+        logrec_encode_header(&h, rec); fwrite(rec, 1, sizeof(rec), fp);
+        logrec_encode_data(&dr, rec);  fwrite(rec, 1, sizeof(rec), fp);
+        logrec_encode_nav(&s, 1000, rec); CHECK(logrec_crc_ok(rec)); fwrite(rec, 1, sizeof(rec), fp);
+        fclose(fp);
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1) {
@@ -1089,6 +1320,8 @@ int main(int argc, char **argv)
     test_switches();
     test_telemetry();
     test_params();
+    test_ubx();
+    test_nav();
     test_logrec(argc > 1 ? argv[1] : NULL);
     test_blackbox();
     printf("\n%d Pruefungen, %d Fehler\n", checks, failures);

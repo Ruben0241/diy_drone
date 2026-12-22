@@ -9,6 +9,9 @@
 #include "semphr.h"
 #include "blackbox.h"
 #include "flight.h"
+#include "logrec.h"
+#include "nav.h"
+#include "queue.h"
 
 #include "fw_version.h"   /* FW_GIT_HASH, beim Build erzeugt */
 
@@ -49,6 +52,24 @@ extern volatile uint8_t   g_battery_cells;
 /* Zeitmessung der Regelschleife [us] */
 extern volatile uint32_t  g_loop_us_max, g_loop_us_avg_x10;
 extern volatile uint32_t  g_cycle_us_min, g_cycle_us_max;
+
+/* Navigation (nav_task.c): nur messen, aufzeichnen, anzeigen */
+typedef struct {
+    bool     gps_configured, i2c_configured;
+    bool     gps_talking;                    /* gueltige UBX-Pakete */
+    uint32_t gps_baud, gps_frames, gps_crc_errors;
+    bool     mag_found;
+    uint8_t  baro_addr;                      /* 0 = nicht gefunden */
+    float    mag_raw[3];                     /* Gauss, Sensorachsen, ohne Korrektur */
+    uint32_t mag_count;
+} nav_status_t;
+extern nav_t              g_nav;             /* schreibt nur der Navigations-Task */
+extern nav_status_t       g_nav_status;
+extern QueueHandle_t      g_nav_log_queue;   /* fertige Datensaetze (LOGREC_SIZE), NULL = aus */
+void     nav_task_start(const flight_config_t *cfg);
+typedef struct { uint8_t count, addr[8]; } nav_scan_result_t;
+bool     nav_request_scan(nav_scan_result_t *out);   /* I2C-Adressen suchen, wartet auf den Task */
+void     nav_snapshot(nav_t *out);           /* zusammenhaengende Kopie */
 
 void     usb_cli_start(void);
 uint32_t config_store_addr(void);
