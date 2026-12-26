@@ -90,12 +90,12 @@ void alt_est_correct(alt_est_t *e, float z)
     } else if (err < -GATE_LOW && (e->gated || z - e->z_lpf < -GATE_LOW)) {
         /* Nur ein Sprung zaehlt: weicht der Wert langsam ab, ist eher die eigene Rechnung falsch */
         if (!e->gated) {
-            e->gate_s = e->gate_depth = 0.0f;
+            e->gate_s = e->deep_s = 0.0f;
             e->h -= e->undo_h; e->v -= e->undo_v; e->b -= e->undo_b;
             e->undo_h = e->undo_v = e->undo_b = 0.0f;
         }
         e->gated = true;
-        e->gate_depth = maxf(e->gate_depth, -err);
+        e->deep_s = (err < -NEAR_GROUND_M) ? e->deep_s + dt : 0.0f;
         e->clean_s = 0.0f;
     } else if (e->gated) {
         e->clean_s += dt;
@@ -227,7 +227,7 @@ float alt_ctrl_step(alt_ctrl_t *c, const alt_config_t *cfg, const alt_est_t *e,
     /* Letzte Zentimeter: Das Barometer springt dort um Meter. Ohne Obergrenze gab der Regler Gas und die
      * Drohne sprang wieder hoch. Jetzt nie mehr als das Schwebegas, und steht sie, dann immer weniger. */
     if (c->mode == ALT_LAND) {
-        if (e->gated && e->gate_depth > NEAR_GROUND_M) {
+        if (e->gated && e->deep_s > 0.04f) {               /* nicht nur ein einzelner Ausreisser */
             if (!c->near_ground) { c->cap = c->hover_ref; c->near_s = 0.0f; }
             c->near_ground = true;
             c->clear_s = 0.0f;
@@ -238,7 +238,8 @@ float alt_ctrl_step(alt_ctrl_t *c, const alt_config_t *cfg, const alt_est_t *e,
         if (c->near_ground) {
             /* Beschleunigt sie bei sinkendem Gas nicht nach unten, steht sie: Gas immer mehr weg */
             c->near_s += dt;
-            if (e->v > -0.2f || (c->near_s > 0.7f && c->land_a > -0.5f && e->v > -1.2f)) c->cap -= 0.25f * c->hover_ref * dt;
+            const bool stands = c->near_s > 0.7f && c->land_a > -0.5f && (e->v > -1.2f || c->near_s > 2.0f);
+            if (e->v > -0.2f || stands) c->cap -= 0.25f * c->hover_ref * dt;
             else if (c->land_a < -0.7f) c->cap += 0.25f * c->hover_ref * dt;
             c->cap = constrainf(c->cap, THR_MIN, c->hover_ref);
             c->i_thr = minf(c->i_thr, c->cap);

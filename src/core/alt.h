@@ -41,7 +41,7 @@ typedef struct {
     bool  valid;            /* brauchbar fuer die Regelung */
     /* unplausibles Barometer uebergehen */
     bool  gated;            /* Barometer misst ploetzlich viel zu tief und wird nicht verwendet */
-    float gate_depth;       /* m, groesste Abweichung nach unten seit Beginn */
+    float deep_s;           /* so lange ohne Unterbruch schon mehr als NEAR_GROUND_M zu tief */
     float gate_s, clean_s;  /* seit wann uebergangen bzw. wieder plausibel */
     float gate_max_s;       /* so lange hoechstens uebergehen, von flight.c gesetzt; 0 = nie uebergehen */
     float trust_s;          /* danach: so lange gilt das Barometer wieder ohne Pruefung */

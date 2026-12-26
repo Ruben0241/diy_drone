@@ -40,7 +40,7 @@ Ab Werk ausgeschaltet (`hold_ch 0`, `land_ch 0`). Dann verhält sich die Firmwar
 - Am Boden misst das Barometer mit laufenden Propellern bis zu **12 m zu tief**, ab etwa 0.5 m Höhe ist der Fehler weg. Die Simulation hatte 0.8 m angenommen.
 - Folge in v0.3.1: Der Regler glaubte kurz vor dem Aufsetzen, die Drohne stürze ab, und gab Gas. Beim Start stand die geschätzte Höhe auf −10 m und brauchte mehrere Sekunden zum Erholen.
 - v0.3.2: Vor dem Abheben zählt das Barometer nicht (Höhe 0). Fällt der Wert plötzlich mehr als 0.8 m unter die Schätzung, führt nur der Beschleunigungssensor, höchstens 1.5 s (bei der Landung in Bodennähe 5 s).
-- Tritt das bei der Landung auf, ist der Boden nah: Das Gas geht nie mehr über das Schwebegas und nimmt ab, sobald die Drohne steht.
+- Beträgt der Sprung bei der Landung mehr als 1.5 m, ist der Boden nah: Das Gas geht nie mehr über das Schwebegas und nimmt ab, sobald die Drohne steht.
 - Zusätzlich hilft offenporiger Schaumstoff auf dem Barometer.
 
 ## Einrichten
