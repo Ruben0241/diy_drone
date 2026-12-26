@@ -173,6 +173,8 @@ typedef struct {
 
     /* Hoehe halten, Safe Landing */
     alt_est_t     alt_est;
+    float         acc_up_sum;           /* fuers Log, dort wieder auf 0 gesetzt */
+    int           acc_up_n;
     alt_ctrl_t    alt;
     uint32_t      baro_count;
     bool          hold_seen_off;        /* Schalter muss im Flug neu eingeschaltet werden */

@@ -228,7 +228,11 @@ static void control_task(void *arg)
                         .valid = g_flight.alt_est.valid, .h = g_flight.alt_est.h, .v = g_flight.alt_est.v,
                         .v_sp = g_flight.alt.target_v, .baro = in.baro_alt_m, .acc_bias = g_flight.alt_est.b,
                         .throttle_cmd = g_flight.throttle_cmd, .hover = g_flight.alt.hover,
-                        .land_s = g_flight.alt.land_s };
+                        .land_s = g_flight.alt.land_s, .acc_up = g_flight.acc_up_sum / (float)(g_flight.acc_up_n > 0 ? g_flight.acc_up_n : 1),
+                        .state = (uint8_t)((g_flight.alt_est.on_ground ? 1u : 0u) | (g_flight.alt_est.gated ? 2u : 0u) |
+                                           (g_flight.alt.near_ground ? 4u : 0u)) };
+                    g_flight.acc_up_sum = 0.0f;
+                    g_flight.acc_up_n = 0;
                 }
             }
             if (xQueueSend(log_queue, &s, 0) != pdTRUE) {

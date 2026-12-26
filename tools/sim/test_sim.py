@@ -139,6 +139,21 @@ def test_landing_switch_on_ground_never_takes_off():
     assert df.z.max() < 0.02 and ev["disarmed_at"] is not None
 
 
+def test_landing_does_not_bounce_in_prop_wash():
+    """Logs 26 und 27 vom 26.12.2026: Barometer am Boden bis -12 m, v0.3.1 sprang wieder hoch."""
+    for length in (0.12, 0.35):
+        df, ev = al.fly(FC, V51, al.Pilot(alt=2, t_auto=9, land=[(9, 1)]), 25, baro=al.Baro(ground_len_m=length))
+        z = df[df.t > ev["touchdown_at"]].z
+        assert z.max() < 0.1 and ev["impact"] < 1.2
+        assert ev["disarmed_at"] is not None and ev["disarmed_at"] - ev["touchdown_at"] < 6
+
+
+def test_estimator_survives_takeoff_in_prop_wash():
+    df, _ = al.fly(FC, V51, al.Pilot(alt=2, t_auto=9), 9)
+    d = df[df.t > 5]
+    assert (d.v_est - d.vz).abs().max() < 0.6 and (d.h_est - d.z).abs().max() < 0.8
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

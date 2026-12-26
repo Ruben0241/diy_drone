@@ -4,7 +4,12 @@
 #include <string.h>
 
 #define EST_W          1.0f     /* rad/s: darunter fuehrt das Barometer, darueber der Beschleunigungssensor */
-#define EST_ERR_MAX    2.0f     /* m: einzelne Ausreisser (Windboe auf dem Sensor) begrenzen */
+#define GATE_LOW       0.8f     /* m: ploetzlich so viel zu tief -> Propellerwind am Boden */
+#define GATE_CLEAN_S   0.3f     /* so lange wieder plausibel -> wieder verwenden */
+#define GATE_TRUST_S   4.0f     /* nach zu langem Uebergehen: dem Barometer wieder ganz glauben */
+#define NEAR_GROUND_M  1.5f     /* m: so grosse Spruenge gibt es nur in Bodennaehe (Logs: 2 bis 12 m) */
+#define EST_ERR_MAX    2.0f     /* m */
+#define EST_SLOPE_S    0.5f
 #define EST_BIAS_MAX   1.5f     /* m/s^2 */
 #define EST_READY_S    2.0f
 
@@ -15,6 +20,7 @@
 #define STICK_DEADBAND 0.08f
 #define LAND_ACC_TOL   1.5f     /* m/s^2 */
 #define LAND_TIME_S    1.0f
+#define LAND_TIME_NEAR_S 0.6f   /* Bodennaehe schon erkannt */
 #define BLEND_S        0.5f
 
 void alt_est_init(alt_est_t *e) { memset(e, 0, sizeof(*e)); }
@@ -28,27 +34,95 @@ void alt_est_predict(alt_est_t *e, float acc_up, float dt)
         return;
     }
     const float a = acc_up - e->b;
-    e->h += e->v * dt + 0.5f * a * dt * dt;
-    e->v += a * dt;
     e->good_s += dt;
     e->valid = e->good_s >= EST_READY_S;
+    if (e->on_ground) {
+        e->h = e->v = 0.0f;
+        if (e->thr < 0.05f) e->b = constrainf(e->b + a * dt / 2.0f, -EST_BIAS_MAX, EST_BIAS_MAX);
+        e->lift_v = maxf(0.0f, e->lift_v + a * dt - e->lift_v * dt);
+        if (e->thr > 0.25f) e->thr_s += dt;
+        if (e->lift_v > 0.7f || e->ok_s > 0.5f || e->thr_s > 6.0f) {
+            e->on_ground = false;
+            e->h = maxf(e->last_z, 0.0f);  /* misst es noch zu tief, wird es gleich uebergangen */
+            e->v = minf(e->lift_v, 1.5f);
+        }
+        return;
+    }
+    e->h += e->v * dt + 0.5f * a * dt * dt;
+    e->v += a * dt;
+}
+
+void alt_est_ground(alt_est_t *e)
+{
+    e->on_ground = true;
+    e->h = e->v = e->lift_v = e->ok_s = e->thr_s = e->jump = e->last_z = 0.0f;
+    e->gated = false;
 }
 
 void alt_est_correct(alt_est_t *e, float z)
 {
     if (!isfinite(z)) return;
     if (!e->init) {
+        const bool ground = e->on_ground;
+        const float thr = e->thr, gate_max = e->gate_max_s;
         alt_est_init(e);
-        e->h = z;
+        e->h = ground ? 0.0f : z;
+        e->z_lpf = z;
+        e->on_ground = ground;
+        e->thr = thr;
+        e->gate_max_s = gate_max;
         e->init = true;
         return;
     }
     const float dt = minf(e->age_s, 0.1f);     /* Abstand der Barometerwerte */
-    const float err = constrainf(z - e->h, -EST_ERR_MAX, EST_ERR_MAX);
-    e->h += 3.0f * EST_W * err * dt;
-    e->v += 3.0f * EST_W * EST_W * err * dt;
-    e->b = constrainf(e->b - EST_W * EST_W * EST_W * err * dt, -EST_BIAS_MAX, EST_BIAS_MAX);
     e->age_s = 0.0f;
+    e->last_z = z;
+    e->z_lpf += (z - e->z_lpf) * constrainf(dt / EST_SLOPE_S, 0.0f, 1.0f);
+    if (e->on_ground) {
+        /* Am Boden drueckt der Propellerwind den Wert weit unter 0. Mit Gas und trotzdem plausibel: in der Luft */
+        e->ok_s = (e->thr > 0.15f && z > -GATE_LOW) ? e->ok_s + dt : 0.0f;
+        return;
+    }
+    float err = z - e->h;
+    e->trust_s = maxf(0.0f, e->trust_s - dt);
+    if (e->trust_s > 0.0f || e->gate_max_s <= 0.0f) {
+        e->gated = false;
+    } else if (err < -GATE_LOW && (e->gated || z - e->z_lpf < -GATE_LOW)) {
+        /* Nur ein Sprung zaehlt: weicht der Wert langsam ab, ist eher die eigene Rechnung falsch */
+        if (!e->gated) {
+            e->gate_s = e->gate_depth = 0.0f;
+            e->h -= e->undo_h; e->v -= e->undo_v; e->b -= e->undo_b;
+            e->undo_h = e->undo_v = e->undo_b = 0.0f;
+        }
+        e->gated = true;
+        e->gate_depth = maxf(e->gate_depth, -err);
+        e->clean_s = 0.0f;
+    } else if (e->gated) {
+        e->clean_s += dt;
+        if (e->clean_s > GATE_CLEAN_S) e->gated = false;
+    }
+    if (e->gated) {
+        e->gate_s += dt;
+        if (e->gate_s > e->gate_max_s) {
+            /* Kein kurzer Sprung: eher ist die eigene Rechnung falsch. Neu auf das Barometer setzen. */
+            e->jump += err;
+            e->h = z;
+            e->v = constrainf((z - e->z_lpf) / EST_SLOPE_S, -2.0f, 2.0f);
+            e->trust_s = GATE_TRUST_S;
+            e->gated = false;
+        }
+        return;
+    }
+    err = constrainf(err, -EST_ERR_MAX, EST_ERR_MAX);
+    const float dh = 3.0f * EST_W * err * dt, dv = 3.0f * EST_W * EST_W * err * dt;
+    const float b = constrainf(e->b - EST_W * EST_W * EST_W * err * dt, -EST_BIAS_MAX, EST_BIAS_MAX);
+    const float keep = 1.0f - dt / 0.5f;
+    e->undo_h = keep * e->undo_h + dh;
+    e->undo_v = keep * e->undo_v + dv;
+    e->undo_b = keep * e->undo_b + b - e->b;
+    e->h += dh;
+    e->v += dv;
+    e->b = b;
 }
 
 void alt_ctrl_init(alt_ctrl_t *c) { memset(c, 0, sizeof(*c)); }
@@ -89,6 +163,9 @@ void alt_ctrl_start(alt_ctrl_t *c, alt_mode_t mode, const alt_est_t *e, float st
     c->land_v = e->v;
     c->land_a = 0.0f;
     c->blend = 0.0f;
+    c->near_ground = false;
+    c->clear_s = 0.0f;
+    c->cap = THR_MAX;
 }
 
 void alt_ctrl_stop(alt_ctrl_t *c)
@@ -147,13 +224,34 @@ float alt_ctrl_step(alt_ctrl_t *c, const alt_config_t *cfg, const alt_est_t *e,
     /* Sollgeschwindigkeit hoechstens mit 2 m/s^2 aendern */
     c->target_v += constrainf(v_sp - c->target_v, -2.0f * dt, 2.0f * dt);
 
+    /* Letzte Zentimeter: Das Barometer springt dort um Meter. Ohne Obergrenze gab der Regler Gas und die
+     * Drohne sprang wieder hoch. Jetzt nie mehr als das Schwebegas, und steht sie, dann immer weniger. */
+    if (c->mode == ALT_LAND) {
+        if (e->gated && e->gate_depth > NEAR_GROUND_M) {
+            if (!c->near_ground) { c->cap = c->hover_ref; c->near_s = 0.0f; }
+            c->near_ground = true;
+            c->clear_s = 0.0f;
+        } else if (c->near_ground && !e->gated) {
+            c->clear_s += (e->trust_s > 0.0f) ? 10.0f : dt;   /* neu gesetzt: Bodennaehe war falsch */
+            if (c->clear_s > 1.0f) { c->near_ground = false; c->cap = THR_MAX; }
+        }
+        if (c->near_ground) {
+            /* Beschleunigt sie bei sinkendem Gas nicht nach unten, steht sie: Gas immer mehr weg */
+            c->near_s += dt;
+            if (e->v > -0.2f || (c->near_s > 0.7f && c->land_a > -0.5f && e->v > -1.2f)) c->cap -= 0.25f * c->hover_ref * dt;
+            else if (c->land_a < -0.7f) c->cap += 0.25f * c->hover_ref * dt;
+            c->cap = constrainf(c->cap, THR_MIN, c->hover_ref);
+            c->i_thr = minf(c->i_thr, c->cap);
+        }
+    }
+
     const float err = c->target_v - e->v;
     float u = c->i_thr + cfg->kp_v * err;
     const bool sat = (u > THR_MAX && err > 0.0f) || (u < THR_MIN && err < 0.0f);
     if (!sat) c->i_thr = constrainf(c->i_thr + cfg->ki_v * err * dt, 0.0f, THR_MAX);
 
     if (cos_tilt < 0.3f) u = THR_MIN;                  /* fast auf der Seite oder kopfueber: zuerst aufrichten */
-    else u /= sqrtf(maxf(cos_tilt, 0.5f));
+    else u = minf(u, c->mode == ALT_LAND ? c->cap : THR_MAX) / sqrtf(maxf(cos_tilt, 0.5f));
     return c->out = constrainf(u, THR_MIN, THR_MAX);
 }
 
@@ -177,5 +275,5 @@ bool alt_ctrl_landed(alt_ctrl_t *c, const alt_est_t *e, float acc_up, float dt)
     const bool contact = c->thr_lpf < 0.85f * c->hover_ref && fabsf(c->land_v) < 1.5f && fabsf(c->land_a) < LAND_ACC_TOL;
     /* kurze Stoerungen (Vibration, Boe auf dem Barometer) verlaengern nur, statt neu zu beginnen */
     c->land_s = contact ? c->land_s + dt : maxf(0.0f, c->land_s - 2.0f * dt);
-    return c->land_s >= LAND_TIME_S;
+    return c->land_s >= (c->near_ground ? LAND_TIME_NEAR_S : LAND_TIME_S);
 }

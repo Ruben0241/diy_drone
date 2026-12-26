@@ -1534,13 +1534,53 @@ static void test_altitude(void)
     CHECK(f.armed && f.alt.mode == ALT_LAND_LEVEL && f.mode == MODE_ANGLE);
     CHECK_NEAR(f.throttle_cmd, 0.40, 0.002);
 
+    /* Propellerwind am Boden (Logs vom 26.12.2026): Barometer bis -12 m. Vor dem Abheben bleibt die Hoehe 0 */
+    const float zero = 0.0f, wash = -10.0f, up = 1.5f;
+    alt_setup(&f, &in, &zero, true);
+    in.channels[CH_THROTTLE] = thr_ch(0.25f);
+    alt_run(&f, &in, 3000, &wash);
+    CHECK(f.alt_est.on_ground && f.alt_est.valid && f.alt_est.h == 0.0f && f.alt_est.v == 0.0f);
+    in.channels[ALT_TEST_HOLD - 1] = us_ch(2000);
+    alt_run(&f, &in, 100, &wash);
+    CHECK(f.alt.mode == ALT_OFF);                     /* am Boden kein "Hoehe halten" */
+    in.channels[ALT_TEST_HOLD - 1] = us_ch(1000);
+    in.channels[CH_THROTTLE] = thr_ch(0.36f);
+    alt_run(&f, &in, 1500, &up);
+    CHECK(!f.alt_est.on_ground);
+    CHECK_NEAR(f.alt_est.h, 1.5, 0.3); CHECK_NEAR(f.alt_est.v, 0.0, 0.3);
+    /* Landung: Barometer springt auf -10 m -> kein Gasstoss, Gas nie ueber dem Schwebegas, dann aus */
+    alt_run(&f, &in, 1500, &up);
+    in.channels[ALT_TEST_LAND - 1] = us_ch(2000);
+    alt_run(&f, &in, 300, &up);
+    CHECK(f.alt.mode == ALT_LAND && !f.alt.near_ground);
+    float thr_max = 0.0f, v_min = 0.0f;
+    int steps = 0;
+    while (f.armed && steps < 8000) {
+        alt_run(&f, &in, 1, (steps++ % 50 == 0) ? &wash : NULL);
+        thr_max = maxf(thr_max, f.throttle_cmd); v_min = minf(v_min, f.alt_est.v);
+        if (steps == 200) CHECK(f.alt.near_ground);
+    }
+    CHECK(thr_max < 0.37f && v_min > -0.6f);
+    CHECK(!f.armed && steps < 5000);
+
+    /* Einzelner Sprung in der Luft: Hoehe halten merkt nichts; bleibt er, gilt nach 1.5 s die neue Hoehe ohne Gasstoss */
+    alt_setup(&f, &in, &h, true);
+    in.channels[CH_THROTTLE] = thr_ch(0.36f);
+    alt_run(&f, &in, 3000, &h);
+    in.channels[ALT_TEST_HOLD - 1] = us_ch(2000);
+    alt_run(&f, &in, 500, &h);
+    alt_run(&f, &in, 4000, &up);
+    CHECK(f.alt.mode == ALT_HOLD && !f.alt_est.gated);
+    CHECK_NEAR(f.alt_est.h, 1.5, 0.3); CHECK_NEAR(f.alt.target_h, 1.5, 0.3); CHECK_NEAR(f.throttle_cmd, 0.36, 0.03);
+
     /* Aufzeichnung */
-    const logrec_alt_t a = { .t_us = 1234567u, .mode = ALT_LAND, .valid = true, .h = 3.21f, .v = -0.55f, .v_sp = -0.5f,
+    const logrec_alt_t a = { .acc_up = -1.5f, .state = 0x0Au, .t_us = 1234567u, .mode = ALT_LAND, .valid = true, .h = 3.21f, .v = -0.55f, .v_sp = -0.5f,
                              .baro = 3.3f, .acc_bias = 0.123f, .throttle_cmd = 0.345f, .hover = 0.36f, .land_s = 0.25f };
     uint8_t rec[LOGREC_SIZE];
     logrec_encode_alt(&a, rec);
     CHECK(logrec_crc_ok(rec) && rec[0] == LOGREC_TYPE_ALT && rec[1] == (0x80u | ALT_LAND));
     CHECK((int16_t)(rec[8] | (rec[9] << 8)) == -55);
+    CHECK((int16_t)(rec[22] | (rec[23] << 8)) == -150 && rec[24] == 0x8Au);
 }
 
 int main(int argc, char **argv)

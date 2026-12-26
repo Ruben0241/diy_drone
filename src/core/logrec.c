@@ -104,6 +104,8 @@ void logrec_encode_alt(const logrec_alt_t *a, uint8_t out[LOGREC_SIZE])
     put_u16(&out[16], (uint16_t)round_clamp(a->throttle_cmd * 10000.0f, 0, 10000));
     put_u16(&out[18], (uint16_t)round_clamp(a->hover * 10000.0f, 0, 10000));
     put_u16(&out[20], (uint16_t)round_clamp(a->land_s * 1000.0f, 0, 65535));
+    put_u16(&out[22], i16(a->acc_up * 100.0f));
+    out[24] = (uint8_t)(a->state | 0x80u);
     finish(out);
 }
 

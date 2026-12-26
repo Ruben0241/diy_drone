@@ -21,7 +21,7 @@ DATA_STRUCT = struct.Struct("<BBI3h3h4HHHB")      # ohne CRC (31 Byte)
 HEADER_STRUCT = struct.Struct("<BBIHH9BHBB")       # 23 Byte (Version 1)
 NAV_STRUCT = struct.Struct("<BBI2i2h3hHBBHB")        # ohne CRC (31 Byte)
 TYPE_ALT = 0xC7                                          # Hoehe halten, Safe Landing (50 Hz)
-ALT_STRUCT = struct.Struct("<BBI5hHHH")              # ohne Reserve und CRC (22 Byte)
+ALT_STRUCT = struct.Struct("<BBI5hHHHhB")            # ohne Reserve und CRC (25 Byte)
 ALT_MODES = ("aus", "halten", "landen", "landen_ohne_baro", "landen_baro_ausgefallen", "abgebrochen")
 HEADER_V2_EXTRA = struct.Struct("<3HB")             # Byte 23..29: Feedforward, Flags (Version 2)
 
@@ -57,10 +57,14 @@ class Flight:
         """Hoehenschaetzer und Hoehenregler (50 Hz), leer ohne Barometer"""
         raw = pd.DataFrame(self.alt_rows, columns=[
             "t_us", "mode", "h_m", "v_mps", "v_soll_mps", "baro_alt_m", "acc_fehler_mps2",
-            "gas", "schwebegas", "boden_s"])
+            "gas", "schwebegas", "boden_s", "acc_hoch_mps2", "zustand"])
         for c, k in {"h_m": 0.01, "v_mps": 0.01, "v_soll_mps": 0.01, "baro_alt_m": 0.01, "acc_fehler_mps2": 0.001,
-                     "gas": 1e-4, "schwebegas": 1e-4, "boden_s": 0.001}.items():
+                     "gas": 1e-4, "schwebegas": 1e-4, "boden_s": 0.001, "acc_hoch_mps2": 0.01}.items():
             raw[c] = raw[c].astype(float) * k
+        state = raw.pop("zustand").astype(int)               # ab v0.3.2, Bit 7 = Felder vorhanden
+        raw.loc[state < 0x80, "acc_hoch_mps2"] = np.nan
+        for bit, name in enumerate(("am_boden", "baro_uebergangen", "bodennaehe")):
+            raw[name] = (state // (1 << bit)) % 2 == 1
         raw["schaetzer_ok"] = raw["mode"].astype(int) >= 0x80
         raw["mode"] = [ALT_MODES[m & 0x7F] if (m & 0x7F) < len(ALT_MODES) else str(m & 0x7F) for m in raw["mode"]]
         return raw

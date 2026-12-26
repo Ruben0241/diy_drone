@@ -115,6 +115,8 @@ typedef struct {
     uint8_t  mode;
     bool     valid;
     float    h, v, v_sp, baro, acc_bias, throttle_cmd, hover, land_s;
+    float    acc_up;        /* m/s^2, Mittel seit dem letzten Satz */
+    uint8_t  state;         /* Bit 0: am Boden, 1: Barometer uebergangen, 2: Bodennaehe (Landung), 7: Feld gueltig */
 } logrec_alt_t;
 void    logrec_encode_alt(const logrec_alt_t *a, uint8_t out[LOGREC_SIZE]);
 void    logrec_encode_pad(uint8_t out[LOGREC_SIZE]);

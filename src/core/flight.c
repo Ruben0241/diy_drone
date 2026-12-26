@@ -338,6 +338,7 @@ static void update_arming(flight_t *f, const flight_input_t *in, float throttle)
         f->runaway_time_s = 0.0f;
         f->takeoff_time_s = 0.0f;
         for (int a = 0; a < AXIS_COUNT; a++) pid_reset(&f->pid[a]);
+        alt_est_ground(&f->alt_est);
     }
 }
 
@@ -408,10 +409,16 @@ static float update_altitude(flight_t *f, const flight_input_t *in, float stick[
     alt_ctrl_t *a = &f->alt;
     float cos_tilt;
     const float acc_up = acc_up_mps2(f, &cos_tilt);
+    if (!f->armed) f->alt_est.on_ground = false;       /* ohne Propellerwind misst das Barometer richtig */
+    f->alt_est.thr = f->throttle_cmd;
+    f->alt_est.gate_max_s = !f->armed ? 0.0f : a->near_ground ? 5.0f : 1.5f;
     alt_est_predict(&f->alt_est, acc_up, dt);
+    if (f->acc_up_n < 1000 && isfinite(acc_up)) { f->acc_up_sum += acc_up; f->acc_up_n++; }
     if (in->baro_count != f->baro_count) {
         f->baro_count = in->baro_count;
         alt_est_correct(&f->alt_est, in->baro_alt_m);
+        a->target_h += f->alt_est.jump;                /* Hoehe neu gesetzt: Ziel mitnehmen, kein Gasstoss */
+        f->alt_est.jump = 0.0f;
     }
 
     const bool hold_sw = in->rc_valid && flight_switch_active(in->channels, c->hold_ch, c->hold_min_us, c->hold_max_us);
@@ -454,7 +461,7 @@ static float update_altitude(flight_t *f, const flight_input_t *in, float stick[
             /* nur im Flug einschalten, sonst Schalter zuerst aus und wieder ein */
             f->hold_seen_off = false;
             /* airmode_start (25 %) allein reicht nicht: mit 6S schwebt die Drohne mit weniger Gas */
-            const bool flying = f->airmode_active || f->alt_est.h > 0.5f;
+            const bool flying = !f->alt_est.on_ground && (f->airmode_active || f->alt_est.h > 0.5f);
             if (valid && flying && throttle > 0.1f) alt_ctrl_start(a, ALT_HOLD, &f->alt_est, throttle);
         }
     }

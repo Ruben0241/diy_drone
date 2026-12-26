@@ -42,7 +42,10 @@ class Baro:
     noise_m: float = 0.10
     delay_s: float = 0.04
     drift_mps: float = 0.01                   # Temperatur, Wetter
-    ground_err_m: float = 0.8                 # Propellerwind am Boden: Druck hoeher -> Hoehe zu klein
+    # Propellerwind am Boden: Druck hoeher -> Hoehe zu klein. GEMESSEN in den Logs 25-29 vom 26.12.2026:
+    # am Boden mit 25 % Gas -10 m, beim Aufsetzen Spruenge bis -12 m, ab etwa 0.5 m Hoehe weg.
+    ground_err_m: float = 12.0
+    ground_len_m: float = 0.20                # Hoehe, in der der Fehler auf 37 % gefallen ist (geschaetzt)
     wind_err: float = 0.010                   # m pro (m/s)^2 Fahrtwind
 
 
@@ -88,7 +91,7 @@ def fly(fc: rs.FC, p: qm.DroneParams, pilot: Pilot, seconds: float, baro: Baro |
     w0 = p.omega_max
     tilt_err = math.radians(1.2)              # Sensor nicht ganz waagrecht eingebaut
     hist, rows = [], []
-    alt_i, drift, next_baro, stick_thr = 0.0, 0.0, 0.0, 0.0
+    alt_i, drift, next_baro, stick_thr, swirl = 0.0, 0.0, 0.0, 0.0, 0.7
     ev = dict(armed_at=None, disarmed_at=None, landed_at=None, touchdown_at=None, flipped=False, z_disarm=None)
     out8 = (C.c_float * 8)()
     pilot_p = p
@@ -126,7 +129,8 @@ def fly(fc: rs.FC, p: qm.DroneParams, pilot: Pilot, seconds: float, baro: Baro |
             z = sim.pos[2]
             drift += baro.drift_mps * rng.normal() / math.sqrt(HZ)
             thrust = float(np.mean(sim.Omega ** 2)) / (hover * w0) ** 2
-            hist.append(z + drift - baro.ground_err_m * thrust * math.exp(-(z - sim.ground_z) / 0.4)
+            swirl += (float(rng.uniform(0.3, 1.0)) - swirl) * 0.01     # der Fehler schwankt stark (0.1 s)
+            hist.append(z + drift - baro.ground_err_m * thrust * swirl * math.exp(-(max(z - sim.ground_z, 0.0) / baro.ground_len_m) ** 2)
                         - baro.wind_err * v_air ** 2)
             if t >= next_baro and not (baro_fail is not None and t >= baro_fail):
                 next_baro += 1 / baro.rate_hz

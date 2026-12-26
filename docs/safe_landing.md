@@ -1,6 +1,6 @@
 # Höhe halten und Safe Landing
 
-Stand 26.12.2026 (v0.3.1): **programmiert und in der Simulation getestet, noch nie auf der Drohne gelaufen.**
+Stand 26.12.2026 (v0.3.2). Erster Flug mit v0.3.1: Höhe halten funktionierte (±0.2 m), die Landung sprang am Boden wieder hoch und die Motoren gingen nicht von selbst aus. v0.3.2 behebt das in der Simulation, **geflogen ist sie noch nicht**.
 Ab Werk ausgeschaltet (`hold_ch 0`, `land_ch 0`). Dann verhält sich die Firmware genau wie vorher.
 
 ## Was es macht
@@ -34,6 +34,14 @@ Ab Werk ausgeschaltet (`hold_ch 0`, `land_ch 0`). Dann verhält sich die Firmwar
 2. Höhenfehler → Soll-Steiggeschwindigkeit → Gas (PI-Regler um das im Flug gelernte Schwebegas).
 3. Boden erkannt: Gas mindestens 15 % unter dem Schwebegas, keine Beschleunigung, zusammen 1 s lang.
    Die Höhe zählt nicht, weil das Barometer am Boden durch den Propellerwind falsch misst.
+
+## Propellerwind am Boden (Logs 25–29 vom 26.12.2026)
+
+- Am Boden misst das Barometer mit laufenden Propellern bis zu **12 m zu tief**, ab etwa 0.5 m Höhe ist der Fehler weg. Die Simulation hatte 0.8 m angenommen.
+- Folge in v0.3.1: Der Regler glaubte kurz vor dem Aufsetzen, die Drohne stürze ab, und gab Gas. Beim Start stand die geschätzte Höhe auf −10 m und brauchte mehrere Sekunden zum Erholen.
+- v0.3.2: Vor dem Abheben zählt das Barometer nicht (Höhe 0). Fällt der Wert plötzlich mehr als 0.8 m unter die Schätzung, führt nur der Beschleunigungssensor, höchstens 1.5 s (bei der Landung in Bodennähe 5 s).
+- Tritt das bei der Landung auf, ist der Boden nah: Das Gas geht nie mehr über das Schwebegas und nimmt ab, sobald die Drohne steht.
+- Zusätzlich hilft offenporiger Schaumstoff auf dem Barometer.
 
 ## Einrichten
 
@@ -69,7 +77,7 @@ Das Barometer sollte vor Propellerwind und Licht geschützt sein (offenporiger S
 
 ## Aufzeichnung
 
-Das Log enthält 50-mal pro Sekunde Höhe, Geschwindigkeit, Sollwert und Gas. `buildb_log.py` schreibt sie nach `..._hoehe.csv`.
+Das Log enthält 50-mal pro Sekunde Höhe, Geschwindigkeit, Sollwert und Gas, ab v0.3.2 auch die Beschleunigung nach oben und den Zustand (am Boden, Barometer übergangen, Bodennähe). `buildb_log.py` schreibt sie nach `..._hoehe.csv`.
 
 ## Simulation
 

@@ -5,6 +5,9 @@
  *             das Barometer (16-40 Hz) korrigiert Hoehe, Geschwindigkeit und Nullpunktfehler:
  *               h' = v + 3w e,  v' = a - b + 3w^2 e,  b' = -w^3 e,   e = h_Baro - h
  *             (alle drei Pole bei -w)
+ *             Propellerwind am Boden: das Barometer misst bis zu 12 m zu tief (Logs vom 26.12.2026).
+ *             Deshalb zaehlt es vor dem Abheben gar nicht, und unplausible Spruenge werden uebergangen;
+ *             so lange fuehrt nur der Beschleunigungssensor.
  * Regler:     Hoehenfehler -> Soll-Steiggeschwindigkeit (P) -> Gas (PI um das Schwebegas),
  *             Gas / cos(Neigung)^0.5, weil der Schub quadratisch mit dem Gas waechst.
  *
@@ -36,11 +39,27 @@ typedef struct {
     float good_s;           /* so lange laeuft der Schaetzer schon ohne Unterbruch */
     bool  init;
     bool  valid;            /* brauchbar fuer die Regelung */
+    /* unplausibles Barometer uebergehen */
+    bool  gated;            /* Barometer misst ploetzlich viel zu tief und wird nicht verwendet */
+    float gate_depth;       /* m, groesste Abweichung nach unten seit Beginn */
+    float gate_s, clean_s;  /* seit wann uebergangen bzw. wieder plausibel */
+    float gate_max_s;       /* so lange hoechstens uebergehen, von flight.c gesetzt; 0 = nie uebergehen */
+    float trust_s;          /* danach: so lange gilt das Barometer wieder ohne Pruefung */
+    float z_lpf;            /* fuer die Steiggeschwindigkeit nur aus dem Barometer */
+    float undo_h, undo_v, undo_b;   /* Korrekturen der letzten 0.5 s: am Anfang eines Sprungs waren sie falsch */
+    float jump;             /* Hoehe neu auf das Barometer gesetzt: Sprung, vom Regler abzuholen */
+    /* vor dem Abheben */
+    bool  on_ground;
+    float thr;              /* aktuelles Gas, von flight.c gesetzt */
+    float lift_v;           /* m/s, nur aus der Beschleunigung */
+    float ok_s, thr_s, last_z;
 } alt_est_t;
 
 void alt_est_init(alt_est_t *e);
 /* jeden Zyklus: acc_up = Beschleunigung nach oben ohne Erdanziehung [m/s^2] */
 void alt_est_predict(alt_est_t *e, float acc_up, float dt);
+/* beim Armen: steht am Boden (Hoehe 0), bis das Abheben erkannt wird */
+void alt_est_ground(alt_est_t *e);
 /* bei jedem neuen Barometerwert */
 void alt_est_correct(alt_est_t *e, float baro_alt_m);
 
@@ -66,6 +85,10 @@ typedef struct {
     float stick_ref;        /* Gasstick beim Einschalten */
     float land_s;           /* Zeit mit erkanntem Bodenkontakt */
     float land_v, land_a;   /* geglaettet (0.3 s) fuer die Bodenerkennung */
+    bool  near_ground;      /* Landung: Barometer spuert den Boden -> Gas nie mehr ueber das Schwebegas */
+    float near_s;
+    float clear_s;
+    float cap;              /* Obergrenze fuer das Gas in Bodennaehe */
     float blend;            /* 1 -> 0 nach dem Ausschalten: weicher Uebergang zum Stick */
     float out;              /* letztes Gas */
 } alt_ctrl_t;
