@@ -54,7 +54,7 @@ Ohne Propeller:
 
 1. `i2cscan` und `nav`: Zeigt `baro` DPS310 oder BMP280? Ohne Barometer hier aufhören.
 2. ACC auf einer waagrechten Fläche kalibrieren. Ein Fehler von 1° lässt die Drohne schon bei Windstille abdriften.
-3. Drohne 1 m anheben: `hoehe h_m` muss um ca. 1 steigen, `v_mps` kurz positiv sein.
+3. Barometer: mit `nav` den Druck `pa` am Boden und 2 m höher ablesen, dreimal abwechselnd. Er sinkt um ca. 12 Pa pro Meter. `h_m` taugt dafür nicht: Solange nicht gearmt ist, wird der Nullpunkt laufend nachgeführt (`nav_on_baro`), erst beim Armen bleibt er fest.
 4. Safe-Landing-Schalter ein: Armen muss gesperrt sein.
 5. Armen, wenig Gas, Safe Landing ein: Motoren müssen nach wenigen Sekunden ausgehen.
 
