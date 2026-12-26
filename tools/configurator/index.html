@@ -554,6 +554,7 @@ const PINFO = {
   alt_p: 'Höhe halten: P Höhe', alt_vel_p: 'Höhenregler: P Steiggeschwindigkeit', alt_vel_i: 'Höhenregler: I Steiggeschwindigkeit',
   alt_climb: 'Höhe halten: max. Steigen/Sinken [m/s]', land_speed: 'Safe Landing: Sinken unter 5 m [m/s]',
   land_speed_high: 'Safe Landing: Sinken über 8 m [m/s]', land_tilt: 'Safe Landing: Ausweichen mit Sticks, max. Neigung [°]',
+  land_failsafe: 'Safe Landing: bei Funkverlust fertig landen (sonst Motoren sofort aus)',
 };
 const SELECTS = {
   filter: [[0, 'aus'], [1, 'PT1'], [2, 'Biquad']],
@@ -569,7 +570,7 @@ function selectKind(name) {
   if (name === 'iterm_relax') return 'relax';
   if (name === 'rx_uart') return 'uart';
   if (/^motor\d_out$/.test(name)) return 'out';
-  if (['runaway_prevention', 'crsf_telemetry', 'yaw_motors_reversed'].includes(name)) return 'onoff';
+  if (['runaway_prevention', 'crsf_telemetry', 'yaw_motors_reversed', 'land_failsafe'].includes(name)) return 'onoff';
   return null;
 }
 

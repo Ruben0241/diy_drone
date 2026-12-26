@@ -115,6 +115,25 @@ def test_safe_landing_without_baro_leaves_throttle_to_pilot():
     assert set(d["mode"]) == {al.LAND_LEVEL} and (d.thr - d.stick).abs().max() < 0.002
 
 
+def test_safe_landing_continues_without_radio():
+    df, ev = al.fly(FC, V51, al.Pilot(alt=6, t_auto=10, land=[(10, 1)], rc_lost=11), 36, wind=_wind)
+    assert ev["impact"] < 1.5 and ev["disarmed_at"] is not None and ev["z_disarm"] < 0.03
+
+
+def test_radio_loss_in_normal_flight_still_stops_motors():
+    df, ev = al.fly(FC, V51, al.Pilot(alt=4, t_auto=10, rc_lost=11), 12)
+    assert abs(ev["disarmed_at"] - 11) < 0.01
+
+
+def test_abort_landing_waits_for_throttle_stick():
+    """Abbruch mit Gas 0: stehen bleiben, erst beim passenden Gas uebernimmt der Pilot"""
+    df, ev = al.fly(FC, V51, al.Pilot(alt=7, t_auto=10, land=[(10, 1), (12, 0)],
+                                      stick_after=[(11, 0.0), (17, 0.2), (18, 0.36)]), 19.5)
+    d = df[(df.t > 13) & (df.t < 18)]
+    assert set(d["mode"]) == {al.RESUME} and d.z.max() - d.z.min() < 0.8
+    assert df["mode"].iloc[-1] == al.OFF and df.z.iloc[-1] > 4 and ev["disarmed_at"] is None
+
+
 def test_landing_switch_on_ground_never_takes_off():
     df, ev = al.fly(FC, V51, al.Pilot(t_auto=3, stick_after=[(3, 0.1)], land=[(4, 1)]), 9)
     assert df.z.max() < 0.02 and ev["disarmed_at"] is not None

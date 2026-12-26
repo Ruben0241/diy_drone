@@ -1,6 +1,6 @@
 # Höhe halten und Safe Landing
 
-Stand 26.12.2026: **programmiert und in der Simulation getestet, noch nie auf der Drohne gelaufen.**
+Stand 26.12.2026 (v0.3.1): **programmiert und in der Simulation getestet, noch nie auf der Drohne gelaufen.**
 Ab Werk ausgeschaltet (`hold_ch 0`, `land_ch 0`). Dann verhält sich die Firmware genau wie vorher.
 
 ## Was es macht
@@ -9,12 +9,14 @@ Ab Werk ausgeschaltet (`hold_ch 0`, `land_ch 0`). Dann verhält sich die Firmwar
 |---|---|---|
 | Lage | waagrecht (Angle-Mode), Sticks bis 30° | waagrecht, Sticks erst nach dem Loslassen, bis 15° |
 | Höhe | bleibt, Gasstick = steigen/sinken (max. 1 m/s) | sinkt mit 1.5 m/s, unter 5 m mit 0.5 m/s |
-| Ende | Schalter aus | am Boden gehen die Motoren von selbst aus, oder Schalter aus = Abbruch |
+| Ende | Schalter aus | am Boden gehen die Motoren von selbst aus, oder Schalter aus = Abbruch, bleibt dann stehen |
 | Ort | **driftet mit dem Wind** (kein GPS) | **driftet mit dem Wind** |
 
 - Der Arm-Schalter schaltet die Motoren immer sofort aus, auch während der Landung.
-- Bei Funkverlust gehen die Motoren weiterhin sofort aus, auch während der Landung.
-- Vor einem Abbruch den Gasstick etwa auf Schwebegas stellen: Danach gilt wieder der Stick.
+- Funkverlust während Safe Landing: Die Drohne landet selbst fertig (`land_failsafe 1`). **Ohne Funk lässt sie sich dann nicht mehr stoppen.** Nach spätestens 3 Minuten gehen die Motoren aus.
+- Funkverlust sonst (normaler Flug, Höhe halten): Motoren sofort aus, wie bisher.
+- Landung abbrechen: Schalter aus. Die Drohne bleibt stehen (Anzeige `GAS?`), bis der Gasstick ungefähr auf Schwebegas steht (±4 %). Dann übernimmt der Pilot ohne Ruck. Ist «Höhe halten» eingeschaltet, bleibt sie in diesem Modus.
+- Steht sie beim Abbruch schon am Boden, gilt sofort der Stick.
 - Höhe halten lässt sich nur im Flug einschalten. War der Schalter schon beim Start ein: zuerst aus, dann ein.
 - Mit eingeschaltetem Safe-Landing-Schalter lässt sich die Drohne nicht armen.
 
@@ -24,7 +26,7 @@ Ab Werk ausgeschaltet (`hold_ch 0`, `land_ch 0`). Dann verhält sich die Firmwar
 |---|---|---|
 | Höhe halten, Barometer fällt aus | Pilot übernimmt, Gas vom Stick | ANGL |
 | Safe Landing ohne Barometer eingeschaltet | nur waagrecht, **Gas bleibt beim Piloten** | NOBARO |
-| Barometer fällt während der Landung aus | sinkt mit festem Gas weiter, **Motoren am Boden selbst ausschalten** | LAND! |
+| Barometer fällt während der Landung aus | sinkt mit festem Gas weiter, **Motoren am Boden selbst ausschalten** (zusätzlich ohne Funk: Motoren aus nach 10 s + 2 s pro Meter Höhe) | LAND! |
 
 ## Funktionsweise (`src/core/alt.c`)
 
@@ -61,6 +63,7 @@ Mit Propellern, windstill, grosse Wiese:
 6. Normal 1 Minute in 2–3 m schweben, Log auslesen: Passen `h_m` und `v_mps` zum Flug? Erst dann weiter.
 7. Höhe halten in 3 m, Finger am Schalter.
 8. Safe Landing aus 3 m, danach aus 5 m und 10 m.
+9. Erst wenn das zuverlässig klappt: Safe Landing aus 2–3 m, dann die Funke ausschalten. Abstand halten, niemand in der Nähe.
 
 Das Barometer sollte vor Propellerwind und Licht geschützt sein (offenporiger Schaumstoff).
 

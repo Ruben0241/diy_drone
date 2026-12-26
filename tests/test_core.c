@@ -1447,9 +1447,10 @@ static void test_altitude(void)
     alt_run(&f, &in, 2000, &h);
     CHECK(!f.armed && (f.arm_block & ARM_BLOCK_LAND));
 
-    /* Arm-Schalter aus und Funkverlust stoppen die Motoren auch waehrend der Landung sofort */
+    /* Arm-Schalter aus stoppt immer sofort, Funkverlust nur mit land_failsafe = 0 */
     for (int k = 0; k < 2; k++) {
         alt_setup(&f, &in, &h, true);
+        f.cfg.alt.land_failsafe = 0.0f;
         in.channels[CH_THROTTLE] = thr_ch(0.36f);
         alt_run(&f, &in, 3000, &h);
         in.channels[ALT_TEST_LAND - 1] = us_ch(2000);
@@ -1458,6 +1459,70 @@ static void test_altitude(void)
         if (k == 0) in.channels[CH_ARM] = us_ch(1000); else in.rc_valid = false;
         alt_run(&f, &in, 1, &h);
         CHECK(!f.armed && f.dshot[0] == 0 && f.alt.mode == ALT_OFF);
+    }
+
+    /* Abbruch: Hoehe halten, bis der Gasstick passt; mit Halte-Schalter direkt weiter halten */
+    for (int k = 0; k < 2; k++) {
+        alt_setup(&f, &in, &h, true);
+        in.channels[CH_THROTTLE] = thr_ch(0.36f);
+        alt_run(&f, &in, 3000, &h);
+        in.channels[ALT_TEST_LAND - 1] = us_ch(2000);
+        alt_run(&f, &in, 100, &h);
+        in.channels[CH_THROTTLE] = thr_ch(0.0f);
+        if (k) in.channels[ALT_TEST_HOLD - 1] = us_ch(2000);
+        in.channels[ALT_TEST_LAND - 1] = us_ch(1000);
+        alt_run(&f, &in, 1000, &h);
+        CHECK(f.armed && f.alt.mode == (k ? ALT_HOLD : ALT_RESUME) && f.throttle_cmd > 0.25f);
+        if (k) continue;
+        in.channels[CH_THROTTLE] = thr_ch(f.alt.i_thr);
+        alt_run(&f, &in, 700, &h);
+        CHECK(f.alt.mode == ALT_OFF && f.throttle_cmd == f.throttle);
+    }
+
+    /* Funkverlust: laufende Landung wird fertig gemacht, danach Motoren aus und gesperrt */
+    alt_setup(&f, &in, &h, true);
+    in.channels[CH_THROTTLE] = thr_ch(0.36f);
+    alt_run(&f, &in, 3000, &h);
+    in.channels[ALT_TEST_LAND - 1] = us_ch(2000);
+    alt_run(&f, &in, 100, &h);
+    in.rc_valid = false;
+    alt_run(&f, &in, 100, &h);
+    CHECK(f.armed && f.failsafe && f.alt.mode == ALT_LAND && f.throttle_cmd > 0.2f);
+    CHECK_NEAR(f.setpoint[AXIS_ROLL], -5.0f * f.attitude_deg[0], 0.5);
+    /* Funk kommt zurueck: Arm-Schalter wirkt wieder */
+    in.rc_valid = true;
+    alt_run(&f, &in, 100, &h);
+    CHECK(f.armed && f.alt.mode == ALT_LAND);
+    in.rc_valid = false;
+    alt_run(&f, &in, 12000, &h);
+    CHECK(!f.armed && f.dshot[0] == 0);
+    in.rc_valid = true;
+    alt_run(&f, &in, 100, &h);
+    CHECK(!f.armed);                                  /* nicht von selbst wieder armen */
+
+    /* Funk und Barometer weg: Zeitgrenze (10 s + 2 s pro Meter) statt endlos laufender Motoren */
+    alt_setup(&f, &in, &h, true);
+    in.channels[CH_THROTTLE] = thr_ch(0.36f);
+    alt_run(&f, &in, 3000, &h);
+    in.channels[ALT_TEST_LAND - 1] = us_ch(2000);
+    alt_run(&f, &in, 100, &h);
+    in.rc_valid = false;
+    alt_run(&f, &in, 5000, NULL);
+    CHECK(f.armed && f.alt.mode == ALT_LAND_BLIND);
+    alt_run(&f, &in, 18000, NULL);
+    CHECK(!f.armed);
+
+    /* Funkverlust ohne Landung (normaler Flug, Hoehe halten): wie bisher sofort aus */
+    for (int k = 0; k < 2; k++) {
+        alt_setup(&f, &in, &h, true);
+        in.channels[CH_THROTTLE] = thr_ch(0.36f);
+        alt_run(&f, &in, 3000, &h);
+        if (k) in.channels[ALT_TEST_HOLD - 1] = us_ch(2000);
+        alt_run(&f, &in, 100, &h);
+        CHECK(f.armed && f.alt.mode == (k ? ALT_HOLD : ALT_OFF));
+        in.rc_valid = false;
+        alt_run(&f, &in, 1, &h);
+        CHECK(!f.armed && f.dshot[0] == 0);
     }
 
     /* Landung ohne Barometer: nur waagrecht, Gas bleibt beim Piloten */

@@ -176,6 +176,8 @@ typedef struct {
     alt_ctrl_t    alt;
     uint32_t      baro_count;
     bool          hold_seen_off;        /* Schalter muss im Flug neu eingeschaltet werden */
+    float         land_lost_s;          /* Zeit ohne Funk waehrend der Landung */
+    float         land_lost_max_s;      /* danach Motoren aus, auch ohne erkannten Boden */
     bool          land_sticks_free;     /* Sticks waren seit Beginn der Landung einmal in der Mitte */
     float         throttle_cmd;         /* Gas nach Hoehe halten/Landung, sonst = throttle */
 

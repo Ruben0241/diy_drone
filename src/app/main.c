@@ -217,8 +217,8 @@ static void control_task(void *arg)
             s.flags = (uint8_t)((g_flight.armed ? LOGREC_FLAG_ARMED : 0u) |
                                 (g_flight.failsafe ? LOGREC_FLAG_FAILSAFE : 0u) |
                                 (g_flight.mode == MODE_ANGLE ? LOGREC_FLAG_ANGLE : 0u) |
-                                (g_flight.alt.mode == ALT_HOLD ? LOGREC_FLAG_HOLD : 0u) |
-                                (g_flight.alt.mode >= ALT_LAND ? LOGREC_FLAG_LAND : 0u));
+                                (g_flight.alt.mode == ALT_HOLD || g_flight.alt.mode == ALT_RESUME ? LOGREC_FLAG_HOLD : 0u) |
+                                (alt_is_landing(g_flight.alt.mode) ? LOGREC_FLAG_LAND : 0u));
             s.has_alt = false;
             if (++alt_log_count >= ALT_LOG_DIVIDER) {
                 alt_log_count = 0;
@@ -273,6 +273,7 @@ static void send_telemetry(int kind)
         const alt_mode_t alt = g_flight.alt.mode;
         const char *m = g_flight.failsafe ? "!FS!"
                       : alt == ALT_HOLD ? "HOLD"
+                      : alt == ALT_RESUME ? "GAS?"           /* haelt die Hoehe, bis der Gasstick passt */
                       : alt == ALT_LAND ? "LAND"
                       : alt == ALT_LAND_LEVEL ? "NOBARO"     /* nur waagrecht, Gas vom Piloten */
                       : alt == ALT_LAND_BLIND ? "LAND!"

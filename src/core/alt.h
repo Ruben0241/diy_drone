@@ -22,6 +22,7 @@ typedef struct {
     float climb_max;        /* m/s, Hoehe halten mit Gasstick */
     float land_speed;       /* m/s, unterhalb von 5 m ueber dem Startpunkt */
     float land_speed_high;  /* m/s, oberhalb von 8 m */
+    float land_failsafe;    /* 1 = laufende Landung bei Funkverlust fertig machen, 0 = Motoren sofort aus */
     float land_tilt_deg;    /* Ausweichen mit den Sticks waehrend der Landung, 0 = Sticks wirkungslos */
 } alt_config_t;
 
@@ -51,6 +52,7 @@ typedef enum {
     ALT_LAND,
     ALT_LAND_LEVEL,         /* Landung verlangt, aber kein Barometer: nur waagrecht, Gas vom Piloten */
     ALT_LAND_BLIND,         /* Barometer waehrend der Landung ausgefallen: Gas knapp unter Schweben */
+    ALT_RESUME,             /* Landung abgebrochen: Hoehe halten, bis der Gasstick zum Schwebegas passt */
 } alt_mode_t;
 
 typedef struct {
@@ -68,9 +70,13 @@ typedef struct {
     float out;              /* letztes Gas */
 } alt_ctrl_t;
 
+static inline bool alt_is_landing(alt_mode_t m) { return m == ALT_LAND || m == ALT_LAND_LEVEL || m == ALT_LAND_BLIND; }
+
 void  alt_ctrl_init(alt_ctrl_t *c);
 void  alt_ctrl_start(alt_ctrl_t *c, alt_mode_t mode, const alt_est_t *e, float stick);
 void  alt_ctrl_stop(alt_ctrl_t *c);
+/* ALT_RESUME: true, sobald der Pilot das Gas ohne Sprung uebernehmen kann */
+bool  alt_ctrl_pickup(const alt_ctrl_t *c, const alt_est_t *e, float stick);
 /* Rueckgabe: Gas 0..1. cos_tilt: 1 = waagrecht. */
 float alt_ctrl_step(alt_ctrl_t *c, const alt_config_t *cfg, const alt_est_t *e,
                     float stick, float cos_tilt, float dt);

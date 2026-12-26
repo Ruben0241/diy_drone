@@ -91,6 +91,7 @@ void flight_default_config(flight_config_t *c)
     c->alt.land_speed = 0.5f;
     c->alt.land_speed_high = 1.5f;
     c->alt.land_tilt_deg = 15.0f;
+    c->alt.land_failsafe = 1.0f;
 
     c->arm_ch = 5.0f;   c->arm_min_us = 1700.0f;   c->arm_max_us = 2100.0f;
     c->angle_ch = 6.0f; c->angle_min_us = 1700.0f; c->angle_max_us = 2100.0f;
@@ -265,6 +266,26 @@ static void disarm(flight_t *f)
     alt_ctrl_init(&f->alt);
 }
 
+#define LAND_LOST_MAX_S  180.0f
+
+/* Funkverlust waehrend Safe Landing: Landung selbst fertig machen. Der Pilot kann dann nicht
+ * mehr eingreifen, deshalb gibt es eine Zeitgrenze. true = weiterfliegen, false = Motoren aus. */
+static bool landing_without_radio(flight_t *f)
+{
+    const alt_mode_t m = f->alt.mode;
+    if (!f->armed || f->cfg.alt.land_failsafe < 0.5f || (m != ALT_LAND && m != ALT_LAND_BLIND)) return false;
+    if (!f->failsafe) {
+        f->land_lost_s = 0.0f;
+        f->land_lost_max_s = LAND_LOST_MAX_S;
+    }
+    if (m == ALT_LAND_BLIND) {
+        /* ohne Barometer wird der Boden nicht erkannt: Zeit aus der letzten bekannten Hoehe */
+        f->land_lost_max_s = minf(f->land_lost_max_s, f->land_lost_s + 10.0f + 2.0f * maxf(f->alt.target_h, 0.0f));
+    }
+    f->land_lost_s += 1.0f / f->cfg.loop_hz;
+    return f->land_lost_s < f->land_lost_max_s;
+}
+
 static void update_arming(flight_t *f, const flight_input_t *in, float throttle)
 {
     const bool arm_switch = in->rc_valid &&
@@ -272,12 +293,13 @@ static void update_arming(flight_t *f, const flight_input_t *in, float throttle)
     const bool level = fabsf(f->attitude_deg[0]) < f->cfg.arm_angle_max_deg &&
                        fabsf(f->attitude_deg[1]) < f->cfg.arm_angle_max_deg;
 
-    /* Failsafe: keine gueltigen Pakete -> sofort Motoren aus */
+    /* Failsafe: keine gueltigen Pakete -> sofort Motoren aus (Ausnahme: laufende Landung) */
     if (!in->rc_valid) {
+        const bool finish_landing = landing_without_radio(f);
         if (!f->failsafe) f->event_failsafe = true;
         f->failsafe = true;
         f->arm_switch_seen_off = false;   /* nach Verbindungsverlust Schalter neu betaetigen */
-        disarm(f);
+        if (!finish_landing) disarm(f);
     } else {
         f->failsafe = false;
         if (!arm_switch) {
@@ -373,7 +395,7 @@ static float tilt_limit(const flight_t *f)
 {
     if (f->alt.mode == ALT_OFF) return f->cfg.angle_max_deg;
     /* mehr Neigung kostet zu viel Schub, um die Hoehe zu halten */
-    if (f->alt.mode == ALT_HOLD) return minf(f->cfg.angle_max_deg, 30.0f);
+    if (!alt_is_landing(f->alt.mode)) return minf(f->cfg.angle_max_deg, 30.0f);
     return minf(f->cfg.angle_max_deg, f->cfg.alt.land_tilt_deg);
 }
 
@@ -393,13 +415,15 @@ static float update_altitude(flight_t *f, const flight_input_t *in, float stick[
     }
 
     const bool hold_sw = in->rc_valid && flight_switch_active(in->channels, c->hold_ch, c->hold_min_us, c->hold_max_us);
-    const bool land_sw = in->rc_valid && flight_switch_active(in->channels, c->land_ch, c->land_min_us, c->land_max_us);
+    /* Ohne Funk ist hier nur noch gearmt, wer gerade landet (update_arming): weiter landen */
+    const bool land_sw = in->rc_valid ? flight_switch_active(in->channels, c->land_ch, c->land_min_us, c->land_max_us)
+                                      : alt_is_landing(a->mode);
     if (!f->armed) {
         f->hold_seen_off = false;
         return throttle;
     }
     const bool valid = f->alt_est.valid;
-    const bool landing = a->mode >= ALT_LAND;
+    const bool landing = alt_is_landing(a->mode);
 
     if (land_sw) {
         if (!landing) {
@@ -412,7 +436,15 @@ static float update_altitude(flight_t *f, const flight_input_t *in, float stick[
         }
         f->hold_seen_off = false;                /* danach nicht von selbst wieder "halten" */
     } else {
-        if (landing) alt_ctrl_stop(a);           /* Abbruch: Pilot uebernimmt */
+        if (landing) {
+            /* Abbruch. In der Luft zuerst stehen bleiben: der Gasstick steht oft irgendwo, und schon
+             * etwas zu wenig Gas wuerde die Drohne fallen lassen. Am Boden gilt sofort der Stick. */
+            if (a->mode == ALT_LAND && valid && a->land_s <= 0.0f)
+                alt_ctrl_start(a, hold_sw ? ALT_HOLD : ALT_RESUME, &f->alt_est, throttle);
+            else alt_ctrl_stop(a);
+        } else if (a->mode == ALT_RESUME && (!valid || alt_ctrl_pickup(a, &f->alt_est, throttle))) {
+            alt_ctrl_stop(a);
+        }
         if (!hold_sw) {
             f->hold_seen_off = true;
             if (a->mode == ALT_HOLD) alt_ctrl_stop(a);
@@ -427,7 +459,7 @@ static float update_altitude(flight_t *f, const flight_input_t *in, float stick[
         }
     }
 
-    if (a->mode >= ALT_LAND) {
+    if (alt_is_landing(a->mode)) {
         /* Sticks erst wieder verwenden, wenn sie einmal losgelassen wurden: wer in Panik voll
          * ausschlaegt und den Schalter drueckt, soll trotzdem eine waagrechte Drohne bekommen. */
         if (fabsf(stick[0]) < 0.1f && fabsf(stick[1]) < 0.1f && fabsf(stick[2]) < 0.1f) f->land_sticks_free = true;

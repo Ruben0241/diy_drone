@@ -22,7 +22,7 @@ HEADER_STRUCT = struct.Struct("<BBIHH9BHBB")       # 23 Byte (Version 1)
 NAV_STRUCT = struct.Struct("<BBI2i2h3hHBBHB")        # ohne CRC (31 Byte)
 TYPE_ALT = 0xC7                                          # Hoehe halten, Safe Landing (50 Hz)
 ALT_STRUCT = struct.Struct("<BBI5hHHH")              # ohne Reserve und CRC (22 Byte)
-ALT_MODES = ("aus", "halten", "landen", "landen_ohne_baro", "landen_baro_ausgefallen")
+ALT_MODES = ("aus", "halten", "landen", "landen_ohne_baro", "landen_baro_ausgefallen", "abgebrochen")
 HEADER_V2_EXTRA = struct.Struct("<3HB")             # Byte 23..29: Feedforward, Flags (Version 2)
 
 

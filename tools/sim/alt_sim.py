@@ -24,7 +24,7 @@ import run_sim as rs
 
 HZ = 1000
 SUB = 2
-OFF, HOLD, LAND, LAND_LEVEL, LAND_BLIND = range(5)
+OFF, HOLD, LAND, LAND_LEVEL, LAND_BLIND, RESUME = range(6)
 HOLD_CH, LAND_CH = 8, 9                       # Kanaele (1..16) in der Simulation
 
 

@@ -112,6 +112,7 @@ static const param_def_t defs[] = {
     { "land_speed",   F(alt.land_speed), 0.2f, 1, 1, false },
     { "land_speed_high", F(alt.land_speed_high), 0.2f, 2.5f, 1, false },
     { "land_tilt",    F(alt.land_tilt_deg), 0, 30, 0, false },
+    { "land_failsafe", F(alt.land_failsafe), 0, 1, 0, false },
 };
 
 #define N_DEFS ((int)(sizeof(defs) / sizeof(defs[0])))

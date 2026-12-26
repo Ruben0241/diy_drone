@@ -67,7 +67,7 @@ void alt_ctrl_learn(alt_ctrl_t *c, const alt_est_t *e, float throttle, float acc
      * Steigen/Sinken. Am Boden waere das Gas viel kleiner als das Schwebegas. */
     bool ok = e->valid && e->h > 1.0f && fabsf(e->v) < 0.5f && fabsf(acc_up - e->b) < 1.0f &&
               cos_tilt > 0.9f && throttle > THR_MIN;
-    if (c->mode == ALT_HOLD) ok = ok && fabsf(c->target_v - e->v) < 0.3f;
+    if (c->mode == ALT_HOLD || c->mode == ALT_RESUME) ok = ok && fabsf(c->target_v - e->v) < 0.3f;
     if (c->mode == ALT_LAND) ok = ok && e->v < -0.2f;
     if (c->mode == ALT_LAND_LEVEL || c->mode == ALT_LAND_BLIND) ok = false;
     if (!ok) return;
@@ -79,11 +79,11 @@ void alt_ctrl_learn(alt_ctrl_t *c, const alt_est_t *e, float throttle, float acc
 void alt_ctrl_start(alt_ctrl_t *c, alt_mode_t mode, const alt_est_t *e, float stick)
 {
     /* Wechsel zwischen Halten und Landen: Integrator behalten */
-    if (c->mode != ALT_HOLD && c->mode != ALT_LAND) c->i_thr = hover_guess(c);
+    if (c->mode != ALT_HOLD && c->mode != ALT_LAND && c->mode != ALT_RESUME) c->i_thr = hover_guess(c);
     c->hover_ref = hover_guess(c);
     c->mode = mode;
-    c->target_h = e->h;
-    c->target_v = 0.0f;
+    c->target_h = e->h + 0.4f * e->v;                  /* Bremsweg, sonst pendelt sie zurueck */
+    c->target_v = (mode == ALT_RESUME) ? e->v : 0.0f;
     c->stick_ref = stick;
     c->land_s = 0.0f;
     c->land_v = e->v;
@@ -93,7 +93,7 @@ void alt_ctrl_start(alt_ctrl_t *c, alt_mode_t mode, const alt_est_t *e, float st
 
 void alt_ctrl_stop(alt_ctrl_t *c)
 {
-    if (c->mode == ALT_HOLD || c->mode == ALT_LAND || c->mode == ALT_LAND_BLIND) c->blend = 1.0f;
+    if (c->mode != ALT_OFF && c->mode != ALT_LAND_LEVEL) c->blend = 1.0f;
     c->mode = ALT_OFF;
     c->land_s = 0.0f;
 }
@@ -131,8 +131,9 @@ float alt_ctrl_step(alt_ctrl_t *c, const alt_config_t *cfg, const alt_est_t *e,
     float v_sp;
     if (c->mode == ALT_LAND) {
         v_sp = -landing_speed(cfg, e->h);
+        c->target_h = e->h;                            /* letzte bekannte Hoehe */
     } else {
-        const float climb = stick_climb(c, stick, cfg->climb_max);
+        const float climb = (c->mode == ALT_HOLD) ? stick_climb(c, stick, cfg->climb_max) : 0.0f;
         c->target_h += climb * dt;
         /* Ziel nie weit von der Drohne weglaufen lassen (z. B. am Boden) */
         c->target_h = constrainf(c->target_h, e->h - 1.0f, e->h + 1.0f);
@@ -154,6 +155,13 @@ float alt_ctrl_step(alt_ctrl_t *c, const alt_config_t *cfg, const alt_est_t *e,
     if (cos_tilt < 0.3f) u = THR_MIN;                  /* fast auf der Seite oder kopfueber: zuerst aufrichten */
     else u /= sqrtf(maxf(cos_tilt, 0.5f));
     return c->out = constrainf(u, THR_MIN, THR_MAX);
+}
+
+#define PICKUP_BAND    0.04f
+
+bool alt_ctrl_pickup(const alt_ctrl_t *c, const alt_est_t *e, float stick)
+{
+    return c->mode == ALT_RESUME && fabsf(e->v) < 0.3f && fabsf(stick - c->i_thr) < PICKUP_BAND;
 }
 
 bool alt_ctrl_landed(alt_ctrl_t *c, const alt_est_t *e, float acc_up, float dt)
