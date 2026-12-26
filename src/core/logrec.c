@@ -90,6 +90,23 @@ void logrec_encode_nav(const nav_t *n, uint32_t t_us, uint8_t out[LOGREC_SIZE])
     finish(out);
 }
 
+void logrec_encode_alt(const logrec_alt_t *a, uint8_t out[LOGREC_SIZE])
+{
+    memset(out, 0, LOGREC_SIZE);
+    out[0] = LOGREC_TYPE_ALT;
+    out[1] = (uint8_t)((a->mode & 0x7Fu) | (a->valid ? 0x80u : 0u));
+    put_u32(&out[2], a->t_us);
+    put_u16(&out[6], i16(a->h * 100.0f));
+    put_u16(&out[8], i16(a->v * 100.0f));
+    put_u16(&out[10], i16(a->v_sp * 100.0f));
+    put_u16(&out[12], i16(a->baro * 100.0f));
+    put_u16(&out[14], i16(a->acc_bias * 1000.0f));
+    put_u16(&out[16], (uint16_t)round_clamp(a->throttle_cmd * 10000.0f, 0, 10000));
+    put_u16(&out[18], (uint16_t)round_clamp(a->hover * 10000.0f, 0, 10000));
+    put_u16(&out[20], (uint16_t)round_clamp(a->land_s * 1000.0f, 0, 65535));
+    finish(out);
+}
+
 void logrec_encode_pad(uint8_t out[LOGREC_SIZE])
 {
     memset(out, 0, LOGREC_SIZE);

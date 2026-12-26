@@ -144,6 +144,11 @@ class QuadSim:
         self.t = 0.0
         self.phase = np.zeros(4)           # Rotorwinkel (fuer Vibration)
         self.ext_torque = np.zeros(3)
+        self.wind = np.zeros(3)            # m/s, Welt
+        self.ground = False                # True: Boden bei z = ground_z (plastischer Stoss, Reibung)
+        self.ground_z = 0.0
+        self.contact = False
+        self.impact = 0.0                  # groesste Sinkgeschwindigkeit beim Aufsetzen
         self.acc_world = np.zeros(3)       # am Boden: Normalkraft hebt die Gewichtskraft auf
 
     def forces(self):
@@ -176,11 +181,31 @@ class QuadSim:
             K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
             self.R = self.R @ (np.eye(3) + math.sin(th) * K + (1 - math.cos(th)) * K @ K)
         # Translation
-        F = self.R @ np.array([0, 0, T.sum()]) + np.array([0, 0, -p.mass * G]) - p.c_v * self.vel
+        F = self.R @ np.array([0, 0, T.sum()]) + np.array([0, 0, -p.mass * G]) - p.c_v * (self.vel - self.wind)
         self.acc_world = F / p.mass
         self.vel += self.acc_world * dt
         self.pos += self.vel * dt
+        if self.ground:
+            self._ground_contact()
         self.t += dt
+
+    def _ground_contact(self):
+        """Boden: haelt das Restgewicht, Reibung bremst seitlich, die Beine richten die Drohne auf"""
+        self.contact = self.pos[2] <= self.ground_z and self.vel[2] <= 0.0
+        if not self.contact:
+            return
+        self.impact = max(self.impact, -self.vel[2])
+        self.pos[2] = self.ground_z
+        self.acc_world = np.zeros(3)
+        self.vel[2] = 0.0
+        self.vel[:2] *= math.exp(-self.dt / 0.05)
+        self.w *= math.exp(-self.dt / 0.02)
+        yaw = math.atan2(self.R[1, 0], self.R[0, 0])
+        c, s = math.cos(yaw), math.sin(yaw)
+        flat = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1.0]])
+        k = self.dt / 0.05
+        u, _, vt = np.linalg.svd((1 - k) * self.R + k * flat)
+        self.R = u @ vt
 
     def gyro_reading(self):
         """Gyro [dps] im Koerpersystem: Drehrate + Rauschen + Vibration (Rotorfrequenz, 3. Harmonische)"""

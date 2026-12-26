@@ -86,6 +86,9 @@ def test_nav_records_from_firmware_code():
     assert res.crc_errors == 0 and res.unknown == 0
     f = res.flights[0]
     assert len(f.rows) == 1                               # Navigation stoert die Flugdaten nicht
+    a = f.alt_dataframe().iloc[0]
+    assert a["mode"] == "landen" and a["schaetzer_ok"] and abs(a["h_m"] - 3.21) < 1e-6 and abs(a["v_mps"] + 0.55) < 1e-6
+    assert abs(a["gas"] - 0.345) < 1e-6 and abs(a["boden_s"] - 0.25) < 1e-6
     n = f.nav_dataframe().iloc[0]
     assert abs(n.lat - 47.5192) < 1e-7 and abs(n.lon + 8.5411) < 1e-7
     assert abs(n.gps_alt_m - 420.5) < 1e-6 and abs(n.baro_alt_m + 1.25) < 1e-6

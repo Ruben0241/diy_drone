@@ -1,0 +1,83 @@
+# Höhe halten und Safe Landing
+
+Stand 26.12.2026: **programmiert und in der Simulation getestet, noch nie auf der Drohne gelaufen.**
+Ab Werk ausgeschaltet (`hold_ch 0`, `land_ch 0`). Dann verhält sich die Firmware genau wie vorher.
+
+## Was es macht
+
+| | Höhe halten | Safe Landing |
+|---|---|---|
+| Lage | waagrecht (Angle-Mode), Sticks bis 30° | waagrecht, Sticks erst nach dem Loslassen, bis 15° |
+| Höhe | bleibt, Gasstick = steigen/sinken (max. 1 m/s) | sinkt mit 1.5 m/s, unter 5 m mit 0.5 m/s |
+| Ende | Schalter aus | am Boden gehen die Motoren von selbst aus, oder Schalter aus = Abbruch |
+| Ort | **driftet mit dem Wind** (kein GPS) | **driftet mit dem Wind** |
+
+- Der Arm-Schalter schaltet die Motoren immer sofort aus, auch während der Landung.
+- Bei Funkverlust gehen die Motoren weiterhin sofort aus, auch während der Landung.
+- Vor einem Abbruch den Gasstick etwa auf Schwebegas stellen: Danach gilt wieder der Stick.
+- Höhe halten lässt sich nur im Flug einschalten. War der Schalter schon beim Start ein: zuerst aus, dann ein.
+- Mit eingeschaltetem Safe-Landing-Schalter lässt sich die Drohne nicht armen.
+
+## Wenn das Barometer fehlt
+
+| Situation | Verhalten | Anzeige auf der Funke |
+|---|---|---|
+| Höhe halten, Barometer fällt aus | Pilot übernimmt, Gas vom Stick | ANGL |
+| Safe Landing ohne Barometer eingeschaltet | nur waagrecht, **Gas bleibt beim Piloten** | NOBARO |
+| Barometer fällt während der Landung aus | sinkt mit festem Gas weiter, **Motoren am Boden selbst ausschalten** | LAND! |
+
+## Funktionsweise (`src/core/alt.c`)
+
+1. Der Beschleunigungssensor (1 kHz) wird zu Geschwindigkeit und Höhe integriert, das Barometer korrigiert langsam (1 rad/s).
+2. Höhenfehler → Soll-Steiggeschwindigkeit → Gas (PI-Regler um das im Flug gelernte Schwebegas).
+3. Boden erkannt: Gas mindestens 15 % unter dem Schwebegas, keine Beschleunigung, zusammen 1 s lang.
+   Die Höhe zählt nicht, weil das Barometer am Boden durch den Propellerwind falsch misst.
+
+## Einrichten
+
+```
+set nav_i2c 1
+set hold_ch <Kanal>
+set land_ch <Kanal>
+save
+reboot
+nav
+```
+
+Bereich wie bei Arm und Angle: `hold_min_us`/`hold_max_us`, `land_min_us`/`land_max_us` (Standard 1700–2100 µs).
+
+## Tests an der Drohne, in dieser Reihenfolge
+
+Ohne Propeller:
+
+1. `i2cscan` und `nav`: Zeigt `baro` DPS310 oder BMP280? Ohne Barometer hier aufhören.
+2. ACC auf einer waagrechten Fläche kalibrieren. Ein Fehler von 1° lässt die Drohne schon bei Windstille abdriften.
+3. Drohne 1 m anheben: `hoehe h_m` muss um ca. 1 steigen, `v_mps` kurz positiv sein.
+4. Safe-Landing-Schalter ein: Armen muss gesperrt sein.
+5. Armen, wenig Gas, Safe Landing ein: Motoren müssen nach wenigen Sekunden ausgehen.
+
+Mit Propellern, windstill, grosse Wiese:
+
+6. Normal 1 Minute in 2–3 m schweben, Log auslesen: Passen `h_m` und `v_mps` zum Flug? Erst dann weiter.
+7. Höhe halten in 3 m, Finger am Schalter.
+8. Safe Landing aus 3 m, danach aus 5 m und 10 m.
+
+Das Barometer sollte vor Propellerwind und Licht geschützt sein (offenporiger Schaumstoff).
+
+## Aufzeichnung
+
+Das Log enthält 50-mal pro Sekunde Höhe, Geschwindigkeit, Sollwert und Gas. `buildb_log.py` schreibt sie nach `..._hoehe.csv`.
+
+## Simulation
+
+```bash
+python tools/sim/test_sim.py                       # Tests
+python tools/sim/alt_sim.py --out sim_ergebnisse   # Szenarien, Tabelle, Diagramm
+```
+
+Rauschen, Vibration, Wind und Propellerwind am Barometer sind Schätzungen. Die Simulation ersetzt die Tests oben nicht.
+
+## Quellen
+
+- BMP280: Bosch-Datenblatt, Kap. 3.11 und 8.1 (mit Rechenbeispiel geprüft)
+- Anschluss des Barometers an I2C1: Betaflight-Konfiguration `GEPRCF722`. An der eigenen Drohne noch nicht geprüft

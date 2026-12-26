@@ -1,8 +1,8 @@
 /*
  * nav.h - Navigation: Startpunkt ("Home"), Distanz, Richtung, Kompasskurs, Hoehe
  *
- * Stufe 1 von Return Home: Es wird nur gemessen und aufgezeichnet. Nichts davon wirkt auf
- * Sollwerte oder Motoren.
+ * GPS und Kompass werden nur gemessen und aufgezeichnet. Die Barometerhoehe verwendet
+ * die Flugsteuerung fuer Hoehe halten und Safe Landing (alt.h), sobald ein Schalter gesetzt ist.
  *
  * Winkel: 0 = Norden, im Uhrzeigersinn (90 = Osten), Bereich 0 ... 360.
  */
@@ -34,6 +34,7 @@ typedef struct {
     float     mag_body[3];                   /* ausgerichtet und korrigiert (x vorne, y links, z oben) */
     float     heading_deg;                   /* Richtung der Nase, geografisch */
 
+    uint32_t  baro_count;                    /* zaehlt mit jedem neuen Wert */
     float     pressure_pa, baro_temp_c;
     float     ground_pa;                     /* Bodendruck, disarmed laufend nachgefuehrt */
     float     baro_alt_m;                    /* Hoehe ueber dem Startpunkt */

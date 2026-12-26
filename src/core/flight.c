@@ -81,6 +81,17 @@ void flight_default_config(flight_config_t *c)
     c->nav.mag_declination = 3.5f;  /* Schweiz ca. 3-4 Grad Ost [pruefen] */
 
     /* Schalter: oben (>= 1700 us) wie ueblich in Betaflight */
+    /* Hoehe halten und Safe Landing: aus, bis ein Kanal gesetzt ist */
+    c->alt.hold_ch = 0.0f; c->alt.hold_min_us = 1700.0f; c->alt.hold_max_us = 2100.0f;
+    c->alt.land_ch = 0.0f; c->alt.land_min_us = 1700.0f; c->alt.land_max_us = 2100.0f;
+    c->alt.kp_h = 1.0f;
+    c->alt.kp_v = 0.06f;
+    c->alt.ki_v = 0.04f;
+    c->alt.climb_max = 1.0f;
+    c->alt.land_speed = 0.5f;
+    c->alt.land_speed_high = 1.5f;
+    c->alt.land_tilt_deg = 15.0f;
+
     c->arm_ch = 5.0f;   c->arm_min_us = 1700.0f;   c->arm_max_us = 2100.0f;
     c->angle_ch = 6.0f; c->angle_min_us = 1700.0f; c->angle_max_us = 2100.0f;
 }
@@ -172,6 +183,8 @@ void flight_init(flight_t *f, const flight_config_t *cfg)
     memset(f, 0, sizeof(*f));
     f->cfg = *cfg;
     mahony_init(&f->ahrs, cfg->mahony_kp, cfg->mahony_ki);
+    alt_est_init(&f->alt_est);
+    alt_ctrl_init(&f->alt);
     setup_from_config(f);
     cal_restart(f);
 }
@@ -249,6 +262,7 @@ static void disarm(flight_t *f)
     if (f->armed) f->event_disarmed = true;
     f->armed = false;
     f->airmode_active = false;
+    alt_ctrl_init(&f->alt);
 }
 
 static void update_arming(flight_t *f, const flight_input_t *in, float throttle)
@@ -286,6 +300,8 @@ static void update_arming(flight_t *f, const flight_input_t *in, float throttle)
     if (f->acc_cal_running) b |= ARM_BLOCK_ACC_CAL;
     if (in->motor_test) b |= ARM_BLOCK_MOTOR_TEST;
     if (!flight_motor_map_valid(&f->cfg)) b |= ARM_BLOCK_MOTOR_MAP;
+    if (in->rc_valid && flight_switch_active(in->channels, f->cfg.alt.land_ch, f->cfg.alt.land_min_us,
+                                             f->cfg.alt.land_max_us)) b |= ARM_BLOCK_LAND;
     f->arm_block = f->armed ? 0 : b;
 
     /* Schalter ein, waehrend eine Sperre aktiv ist: nicht spaeter "von selbst" armen,
@@ -341,11 +357,97 @@ static void runaway_check(flight_t *f, float dt)
     }
 }
 
+/* Beschleunigung nach oben (ohne Erdanziehung) aus Lage und Beschleunigungssensor.
+ * cos_tilt: Anteil der Hochachse, 1 = waagrecht, < 0 = kopfueber */
+static float acc_up_mps2(const flight_t *f, float *cos_tilt)
+{
+    const mahony_t *q = &f->ahrs;
+    const float ux = 2.0f * (q->q1 * q->q3 - q->q0 * q->q2);
+    const float uy = 2.0f * (q->q0 * q->q1 + q->q2 * q->q3);
+    const float uz = q->q0 * q->q0 - q->q1 * q->q1 - q->q2 * q->q2 + q->q3 * q->q3;
+    *cos_tilt = uz;
+    return (ux * f->acc_f[0] + uy * f->acc_f[1] + uz * f->acc_f[2] - 1.0f) * 9.81f;
+}
+
+static float tilt_limit(const flight_t *f)
+{
+    if (f->alt.mode == ALT_OFF) return f->cfg.angle_max_deg;
+    /* mehr Neigung kostet zu viel Schub, um die Hoehe zu halten */
+    if (f->alt.mode == ALT_HOLD) return minf(f->cfg.angle_max_deg, 30.0f);
+    return minf(f->cfg.angle_max_deg, f->cfg.alt.land_tilt_deg);
+}
+
+/* Hoehe halten und Safe Landing. Rueckgabe: Gas fuer den Mischer.
+ * Sind beide Schalter aus, ist das genau das Gas vom Stick. */
+static float update_altitude(flight_t *f, const flight_input_t *in, float stick[AXIS_COUNT],
+                             float throttle, float dt)
+{
+    const alt_config_t *c = &f->cfg.alt;
+    alt_ctrl_t *a = &f->alt;
+    float cos_tilt;
+    const float acc_up = acc_up_mps2(f, &cos_tilt);
+    alt_est_predict(&f->alt_est, acc_up, dt);
+    if (in->baro_count != f->baro_count) {
+        f->baro_count = in->baro_count;
+        alt_est_correct(&f->alt_est, in->baro_alt_m);
+    }
+
+    const bool hold_sw = in->rc_valid && flight_switch_active(in->channels, c->hold_ch, c->hold_min_us, c->hold_max_us);
+    const bool land_sw = in->rc_valid && flight_switch_active(in->channels, c->land_ch, c->land_min_us, c->land_max_us);
+    if (!f->armed) {
+        f->hold_seen_off = false;
+        return throttle;
+    }
+    const bool valid = f->alt_est.valid;
+    const bool landing = a->mode >= ALT_LAND;
+
+    if (land_sw) {
+        if (!landing) {
+            alt_ctrl_start(a, valid ? ALT_LAND : ALT_LAND_LEVEL, &f->alt_est, throttle);
+            f->land_sticks_free = false;
+        } else if (a->mode == ALT_LAND && !valid) {
+            /* Barometer im Flug ausgefallen: waagrecht bleiben, Gas knapp unter dem Schwebegas */
+            a->out = 0.97f * a->i_thr;
+            a->mode = ALT_LAND_BLIND;
+        }
+        f->hold_seen_off = false;                /* danach nicht von selbst wieder "halten" */
+    } else {
+        if (landing) alt_ctrl_stop(a);           /* Abbruch: Pilot uebernimmt */
+        if (!hold_sw) {
+            f->hold_seen_off = true;
+            if (a->mode == ALT_HOLD) alt_ctrl_stop(a);
+        } else if (a->mode == ALT_HOLD) {
+            if (!valid) { alt_ctrl_stop(a); f->hold_seen_off = false; }
+        } else if (f->hold_seen_off) {
+            /* nur im Flug einschalten, sonst Schalter zuerst aus und wieder ein */
+            f->hold_seen_off = false;
+            /* airmode_start (25 %) allein reicht nicht: mit 6S schwebt die Drohne mit weniger Gas */
+            const bool flying = f->airmode_active || f->alt_est.h > 0.5f;
+            if (valid && flying && throttle > 0.1f) alt_ctrl_start(a, ALT_HOLD, &f->alt_est, throttle);
+        }
+    }
+
+    if (a->mode >= ALT_LAND) {
+        /* Sticks erst wieder verwenden, wenn sie einmal losgelassen wurden: wer in Panik voll
+         * ausschlaegt und den Schalter drueckt, soll trotzdem eine waagrechte Drohne bekommen. */
+        if (fabsf(stick[0]) < 0.1f && fabsf(stick[1]) < 0.1f && fabsf(stick[2]) < 0.1f) f->land_sticks_free = true;
+        if (!f->land_sticks_free || c->land_tilt_deg <= 0.0f) stick[0] = stick[1] = stick[2] = 0.0f;
+    }
+
+    const float thr = alt_ctrl_step(a, c, &f->alt_est, throttle, cos_tilt, dt);
+    alt_ctrl_learn(a, &f->alt_est, thr, acc_up, cos_tilt, dt);
+    if (alt_ctrl_landed(a, &f->alt_est, acc_up, dt)) {
+        flight_force_disarm(f);                  /* neues Armen erst nach Schalter aus -> ein */
+        f->event_landed = true;
+    }
+    return thr;
+}
+
 void flight_step(flight_t *f, const flight_input_t *in)
 {
     const flight_config_t *c = &f->cfg;
     const float dt = 1.0f / c->loop_hz;
-    f->event_armed = f->event_disarmed = f->event_failsafe = f->event_runaway = false;
+    f->event_armed = f->event_disarmed = f->event_failsafe = f->event_runaway = f->event_landed = false;
 
     /* 1. Gyro: Vorzeichen, Kalibrierung, Filter */
     float raw[AXIS_COUNT];
@@ -397,12 +499,16 @@ void flight_step(flight_t *f, const flight_input_t *in)
     /* 4. Arming / Failsafe */
     update_arming(f, in, throttle);
     if (f->armed && throttle >= c->airmode_start) f->airmode_active = true;
+    const float thr = update_altitude(f, in, stick, throttle, dt);
+    f->throttle_cmd = thr;
+    const bool alt_active = f->alt.mode != ALT_OFF;
+    if (alt_active) f->mode = MODE_ANGLE;          /* immer selbst waagrecht */
 
     /* 5. Sollwerte */
     if (f->mode == MODE_ANGLE) {
         /* aeusserer Regelkreis: Winkelfehler -> Soll-Drehrate (Kaskade) */
         for (int a = 0; a < 2; a++) {
-            const float target = stick[a] * c->angle_max_deg;
+            const float target = stick[a] * tilt_limit(f);
             f->setpoint[a] = constrainf(c->angle_kp * (target - f->attitude_deg[a]),
                                         -c->rate_max[a], c->rate_max[a]);
         }
@@ -416,7 +522,7 @@ void flight_step(flight_t *f, const flight_input_t *in)
 
     /* 6. PID (innerer Regelkreis, Drehrate) */
     pid_runtime_t rt;
-    rt.stabilise = f->armed && (f->airmode_active || throttle >= c->low_throttle);
+    rt.stabilise = f->armed && (f->airmode_active || alt_active || throttle >= c->low_throttle);
     /* Anti-Windup: I nicht weiter aufbauen, wenn die Motoren schon am Anschlag sind */
     rt.i_factor = 1.0f;
     if (c->iterm_mix_windup < 1.0f) {
@@ -424,8 +530,8 @@ void flight_step(flight_t *f, const flight_input_t *in)
     }
     /* TPA: D bei viel Gas abschwaechen (Betaflight tpa_mode = D) */
     rt.d_factor = 1.0f;
-    if (c->tpa_rate > 0.0f && throttle > c->tpa_breakpoint && c->tpa_breakpoint < 1.0f) {
-        rt.d_factor = 1.0f - c->tpa_rate * (throttle - c->tpa_breakpoint) / (1.0f - c->tpa_breakpoint);
+    if (c->tpa_rate > 0.0f && thr > c->tpa_breakpoint && c->tpa_breakpoint < 1.0f) {
+        rt.d_factor = 1.0f - c->tpa_rate * (thr - c->tpa_breakpoint) / (1.0f - c->tpa_breakpoint);
     }
     float pid_out[AXIS_COUNT];
     for (int a = 0; a < AXIS_COUNT; a++) {
@@ -435,7 +541,7 @@ void flight_step(flight_t *f, const flight_input_t *in)
 
     /* 7. Mischer und DShot-Werte */
     if (f->armed) {
-        f->mix_range = mixer_mix(&f->mixer, throttle,
+        f->mix_range = mixer_mix(&f->mixer, thr,
                                  pid_out[AXIS_ROLL] / PID_MIXER_SCALING,
                                  pid_out[AXIS_PITCH] / PID_MIXER_SCALING,
                                  pid_out[AXIS_YAW] / PID_MIXER_SCALING, f->motor);

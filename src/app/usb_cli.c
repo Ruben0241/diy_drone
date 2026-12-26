@@ -44,6 +44,7 @@
 #include "tusb.h"
 
 #include "app_shared.h"
+#include "navsensors.h"
 #include "board.h"
 #include "flash_w25q.h"
 #include "params.h"
@@ -536,10 +537,12 @@ static void cmd_nav(void)
     o_str(" ok="); o_u32(n.mag_ok); o_str(" heading="); o_fix(n.heading_deg, 1);
     o_str(" x="); o_fix(n.mag_body[0], 3); o_str(" y="); o_fix(n.mag_body[1], 3);
     o_str(" z="); o_fix(n.mag_body[2], 3); o_line();
-    o_str("baro "); o_str(!g_nav_status.i2c_configured ? "aus" : g_nav_status.baro_addr ? "DPS310 0x" : "nicht gefunden");
-    if (g_nav_status.baro_addr) o_hex(g_nav_status.baro_addr, 2);
+    o_str("baro "); o_str(!g_nav_status.i2c_configured ? "aus" : g_nav_status.baro_addr ? baro_name() : "nicht gefunden");
+    if (g_nav_status.baro_addr) { o_str(" 0x"); o_hex(g_nav_status.baro_addr, 2); }
     o_str(" ok="); o_u32(n.baro_ok); o_str(" pa="); o_fix(n.pressure_pa, 1);
     o_str(" temp="); o_fix(n.baro_temp_c, 1); o_str(" alt_m="); o_fix(n.baro_alt_m, 2); o_line();
+    o_str("hoehe ok="); o_u32(g_flight.alt_est.valid); o_str(" h_m="); o_fix(g_flight.alt_est.h, 2);
+    o_str(" v_mps="); o_fix(g_flight.alt_est.v, 2); o_str(" acc_fehler="); o_fix(g_flight.alt_est.b, 2); o_line();
     o_str("home ok="); o_u32(n.home_ok); o_str(" dist_m="); o_fix(n.home_dist_m, 1);
     o_str(" bearing="); o_fix(n.home_bearing_deg, 0); o_line();
 }

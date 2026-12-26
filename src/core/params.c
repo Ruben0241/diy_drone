@@ -99,6 +99,19 @@ static const param_def_t defs[] = {
     { "mag_offset_y", F(nav.mag_offset[1]), -8, 8, 4, false },
     { "mag_offset_z", F(nav.mag_offset[2]), -8, 8, 4, false },
     { "mag_declination", F(nav.mag_declination), -30, 30, 1, false },
+    { "hold_ch",      F(alt.hold_ch), 0, 16, 0, false },
+    { "hold_min_us",  F(alt.hold_min_us), 900, 2100, 0, false },
+    { "hold_max_us",  F(alt.hold_max_us), 900, 2100, 0, false },
+    { "land_ch",      F(alt.land_ch), 0, 16, 0, false },
+    { "land_min_us",  F(alt.land_min_us), 900, 2100, 0, false },
+    { "land_max_us",  F(alt.land_max_us), 900, 2100, 0, false },
+    { "alt_p",        F(alt.kp_h), 0, 5, 2, false },
+    { "alt_vel_p",    F(alt.kp_v), 0, 0.3f, 3, false },
+    { "alt_vel_i",    F(alt.ki_v), 0, 0.3f, 3, false },
+    { "alt_climb",    F(alt.climb_max), 0.2f, 3, 1, false },
+    { "land_speed",   F(alt.land_speed), 0.2f, 1, 1, false },
+    { "land_speed_high", F(alt.land_speed_high), 0.2f, 2.5f, 1, false },
+    { "land_tilt",    F(alt.land_tilt_deg), 0, 30, 0, false },
 };
 
 #define N_DEFS ((int)(sizeof(defs) / sizeof(defs[0])))

@@ -16,6 +16,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "alt.h"
 #include "biquad.h"
 #include "crsf.h"
 #include "mahony.h"
@@ -101,6 +102,9 @@ typedef struct {
     float gps_uart;                /* 0 = kein GPS, sonst UART (GEP-M10-DQ: 4). Neustart noetig */
     float nav_i2c;                 /* 1 = Kompass und Barometer an SCL/SDA. Neustart noetig */
     nav_config_t nav;
+
+    /* Hoehe halten und Safe Landing (alt.h). Ab Werk aus (Kanal 0) */
+    alt_config_t alt;
 } flight_config_t;
 
 /* Gruende, warum nicht gearmt werden kann (Bitmaske flight_t.arm_block, wie Betaflight
@@ -116,6 +120,7 @@ enum {
     ARM_BLOCK_MOTOR_TEST   = 1u << 7,   /* Motortest aktiv */
     ARM_BLOCK_MOTOR_MAP    = 1u << 8,   /* motor1_out..motor4_out ist keine gueltige Zuordnung */
     ARM_BLOCK_GYRO_FAIL    = 1u << 9,   /* Gyro meldet sich nicht (setzt main.c) */
+    ARM_BLOCK_LAND         = 1u << 10,  /* Safe-Landing-Schalter ist ein */
 };
 
 typedef enum { MODE_RATE = 0, MODE_ANGLE = 1 } flight_mode_t;
@@ -128,6 +133,8 @@ typedef struct {
     bool     arm_inhibit;            /* z. B. waehrend Log-Download/Loeschen ueber USB */
     bool     motor_test;             /* Motortest (nur disarmed, ohne Propeller!) */
     float    motor_test_value[4];    /* 0 ... 1 */
+    float    baro_alt_m;             /* Hoehe ueber dem Startpunkt (nav.c) */
+    uint32_t baro_count;             /* zaehlt mit jedem neuen Barometerwert, 0 = keiner */
 } flight_input_t;
 
 typedef struct {
@@ -164,6 +171,14 @@ typedef struct {
     float         mix_range;            /* Saettigung des letzten Zyklus */
     flight_mode_t mode;
 
+    /* Hoehe halten, Safe Landing */
+    alt_est_t     alt_est;
+    alt_ctrl_t    alt;
+    uint32_t      baro_count;
+    bool          hold_seen_off;        /* Schalter muss im Flug neu eingeschaltet werden */
+    bool          land_sticks_free;     /* Sticks waren seit Beginn der Landung einmal in der Mitte */
+    float         throttle_cmd;         /* Gas nach Hoehe halten/Landung, sonst = throttle */
+
     /* Ergebnisse dieses Zyklus (auch fuers Logging) */
     float    gyro_f[AXIS_COUNT];
     float    acc_f[3];
@@ -176,7 +191,7 @@ typedef struct {
     uint16_t arm_block;              /* ARM_BLOCK_..., jeden Zyklus neu berechnet */
 
     /* Ereignisse (fuer Summer/LED), werden jeden Zyklus neu gesetzt */
-    bool     event_armed, event_disarmed, event_failsafe, event_runaway;
+    bool     event_armed, event_disarmed, event_failsafe, event_runaway, event_landed;
 } flight_t;
 
 void flight_default_config(flight_config_t *cfg);

@@ -7,7 +7,7 @@
  *
  * Datensatz (Typ 0xA5), einmal pro Regelzyklus:
  *   0      Typ 0xA5
- *   1      Flags: Bit0 armed, Bit1 Failsafe, Bit2 Angle-Mode
+ *   1      Flags: Bit0 armed, Bit1 Failsafe, Bit2 Angle-Mode, Bit3 Hoehe halten, Bit4 Safe Landing
  *   2..5   Zeit [us], uint32
  *   6..11  Soll-Drehrate roll, pitch, yaw [0.1 dps], int16
  *   12..17 Ist-Drehrate (gefiltert) roll, pitch, yaw [0.1 dps], int16
@@ -47,6 +47,18 @@
  *   30     Richtung zum Startpunkt [2 Grad], uint8
  *   31     CRC8
  *
+ * Hoehe (Typ 0xC7), 50-mal pro Sekunde, nur mit Barometer oder wenn ein Hoehenmodus laeuft:
+ *   0      Typ 0xC7
+ *   1      Modus (alt_mode_t), Bit7 = Schaetzer brauchbar
+ *   2..5   Zeit [us], uint32
+ *   6..7   Hoehe geschaetzt [cm], 8..9 Steiggeschwindigkeit geschaetzt [cm/s], int16
+ *   10..11 Soll-Steiggeschwindigkeit [cm/s], 12..13 Hoehe Barometer [cm], int16
+ *   14..15 Nullpunktfehler der Beschleunigung [mm/s^2], int16
+ *   16..17 Gas an den Mischer, 18..19 Schwebegas gelernt [0..10000], uint16
+ *   20..21 Zeit mit Bodenkontakt [ms], uint16
+ *   22..30 reserviert (0)
+ *   31     CRC8
+ *
  * Fuellsatz (Typ 0x00): fuellt beim Disarmen den Rest der Flash-Seite.
  * 0xFF am Satzanfang = geloeschter Flash = Ende der Daten.
  */
@@ -60,6 +72,7 @@
 #define LOGREC_TYPE_DATA    0xA5u
 #define LOGREC_TYPE_HEADER  0x5Au
 #define LOGREC_TYPE_NAV     0xB6u
+#define LOGREC_TYPE_ALT     0xC7u
 #define LOGREC_TYPE_PAD     0x00u
 #define LOGREC_TYPE_ERASED  0xFFu
 #define LOGREC_VERSION      2u
@@ -67,6 +80,8 @@
 #define LOGREC_FLAG_ARMED    0x01u
 #define LOGREC_FLAG_FAILSAFE 0x02u
 #define LOGREC_FLAG_ANGLE    0x04u
+#define LOGREC_FLAG_HOLD     0x08u
+#define LOGREC_FLAG_LAND     0x10u
 
 typedef struct {
     uint32_t t_us;
@@ -95,5 +110,12 @@ uint8_t logrec_crc8(const uint8_t *data, uint32_t len);
 void    logrec_encode_data(const logrec_data_t *d, uint8_t out[LOGREC_SIZE]);
 void    logrec_encode_header(const logrec_header_t *h, uint8_t out[LOGREC_SIZE]);
 void    logrec_encode_nav(const nav_t *n, uint32_t t_us, uint8_t out[LOGREC_SIZE]);
+typedef struct {
+    uint32_t t_us;
+    uint8_t  mode;
+    bool     valid;
+    float    h, v, v_sp, baro, acc_bias, throttle_cmd, hover, land_s;
+} logrec_alt_t;
+void    logrec_encode_alt(const logrec_alt_t *a, uint8_t out[LOGREC_SIZE]);
 void    logrec_encode_pad(uint8_t out[LOGREC_SIZE]);
 bool    logrec_crc_ok(const uint8_t rec[LOGREC_SIZE]);

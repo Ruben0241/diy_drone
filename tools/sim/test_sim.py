@@ -9,6 +9,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent))
 import quad_model as qm   # noqa: E402
 import run_sim as rs      # noqa: E402
+import alt_sim as al      # noqa: E402
 
 FC = rs.FC()
 P = qm.DroneParams()
@@ -61,6 +62,62 @@ def test_runaway_protection_disarms_on_wrong_gyro_sign():
     df, ev = rs.fly(FC, P, seconds=4, axis=None, settings={"gyro_sign_roll": "-1"})
     FC.set("gyro_sign_roll", "1")
     assert ev["runaway"] and ev["disarmed_at"] is not None and ev["disarmed_at"] < 2.5
+
+
+# ---------- Hoehe halten, Safe Landing (alt.c) ----------
+
+V51 = al.frame_v51()
+
+
+def _wind(t):
+    return (6 * (1 + 0.5 * al.math.sin(1.3 * t)), 2.4 * al.math.sin(0.7 * t), 1.5 * al.math.sin(1.9 * t))
+
+
+def test_hold_altitude_in_wind():
+    df, ev = al.fly(FC, V51, al.Pilot(alt=5, hold=[(14, 1)]), 26, wind=_wind)
+    d = df[df.t > 14.1]
+    assert set(d["mode"]) == {al.HOLD} and ev["disarmed_at"] is None
+    assert (d.z - d.z.iloc[0]).abs().max() < 1.5
+
+
+def test_hold_works_on_6s():
+    """Mit 6S liegt das Schwebegas unter airmode_start"""
+    df, ev = al.fly(FC, al.frame_v51(0.27), al.Pilot(alt=3, t_auto=10, hold=[(10, 1)]), 16)
+    d = df[df.t > 10.1]
+    assert set(d["mode"]) == {al.HOLD} and (d.z - d.z.iloc[0]).abs().max() < 0.8
+
+
+def test_hold_baro_failure_returns_to_pilot():
+    df, ev = al.fly(FC, V51, al.Pilot(alt=4, t_auto=10, hold=[(10, 1)]), 16, baro_fail=13)
+    assert df["mode"].iloc[-1] == al.OFF and ev["disarmed_at"] is None and df.z.iloc[-1] > 3
+
+
+def test_safe_landing_in_wind():
+    df, ev = al.fly(FC, V51, al.Pilot(alt=4, t_auto=10, land=[(10, 1)]), 32, wind=_wind)
+    assert ev["impact"] < 1.5 and not ev["flipped"]
+    assert ev["touchdown_at"] is not None and ev["disarmed_at"] is not None and ev["z_disarm"] < 0.03
+
+
+def test_safe_landing_levels_despite_full_stick():
+    df, ev = al.fly(FC, V51, al.Pilot(alt=6, t_auto=10, roll=[(9.3, 1.0)], land=[(10, 1)]), 40)
+    assert df[df.t > 11.5].roll.abs().max() < 5
+    assert ev["impact"] < 1.5 and ev["disarmed_at"] is not None and ev["z_disarm"] < 0.03
+
+
+def test_safe_landing_catches_throttle_cut():
+    df, ev = al.fly(FC, V51, al.Pilot(alt=8, t_auto=11.5, stick_after=[(11.5, 0.0)], land=[(12, 1)]), 40)
+    assert ev["impact"] < 1.5 and ev["disarmed_at"] is not None and ev["z_disarm"] < 0.03
+
+
+def test_safe_landing_without_baro_leaves_throttle_to_pilot():
+    df, ev = al.fly(FC, V51, al.Pilot(alt=4, t_auto=10, land=[(10, 1)]), 14, baro=None)
+    d = df[df.t > 10.1]
+    assert set(d["mode"]) == {al.LAND_LEVEL} and (d.thr - d.stick).abs().max() < 0.002
+
+
+def test_landing_switch_on_ground_never_takes_off():
+    df, ev = al.fly(FC, V51, al.Pilot(t_auto=3, stick_after=[(3, 0.1)], land=[(4, 1)]), 9)
+    assert df.z.max() < 0.02 and ev["disarmed_at"] is not None
 
 
 if __name__ == "__main__":

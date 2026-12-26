@@ -6,12 +6,12 @@ Die Drohne fliegt damit noch nicht von selbst zurück.
 | Stufe | Inhalt | Stand |
 |---|---|---|
 | 1 | GPS, Kompass, Barometer lesen, Startpunkt merken, aufzeichnen, Position an die Funke | programmiert |
-| 2 | Höhe halten | offen, braucht Barometer-Daten aus Stufe 1 |
+| 2 | Höhe halten, dazu einfaches Safe Landing ohne GPS | programmiert, nur simuliert ([safe_landing.md](safe_landing.md)) |
 | 3 | Position halten | offen |
 | 4 | Zurückfliegen, nur per Schalter | offen |
 | 5 | Landen, Auslösen bei Funkverlust | offen |
 
-Stufe 1 verändert weder Sollwerte noch Motoren. Ab Werk ist alles ausgeschaltet.
+Stufe 1 verändert weder Sollwerte noch Motoren, Stufe 2 erst mit gesetztem Schalterkanal. Ab Werk ist alles ausgeschaltet.
 Bei Funkverlust gehen die Motoren weiterhin sofort aus.
 
 ## Bauteil: GEPRC GEP-M10-DQ (GPS u-blox M10, Kompass QMC5883L, Barometer DPS310)

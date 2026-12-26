@@ -1,4 +1,5 @@
 #include "navsensors.h"
+#include "bmp280_calc.h"
 #include "dps310_calc.h"
 #include "i2c1.h"
 
@@ -33,12 +34,10 @@ bool qmc5883l_read(float gauss[3])
 static uint8_t dps_addr;
 static dps310_coef_t coef;
 
-uint8_t dps310_address(void) { return dps_addr; }
-
 static bool wr(uint8_t reg, uint8_t v) { return i2c1_write_reg(dps_addr, reg, v); }
 static bool rd(uint8_t reg, uint8_t *b, uint8_t n) { return i2c1_read_regs(dps_addr, reg, b, n); }
 
-bool dps310_init(void (*wait_ms)(uint32_t))
+static bool dps310_init(void (*wait_ms)(uint32_t))
 {
     static const uint8_t addrs[2] = { 0x76, 0x77 };
     dps_addr = 0;
@@ -70,7 +69,7 @@ bool dps310_init(void (*wait_ms)(uint32_t))
     return ok;
 }
 
-bool dps310_read(float *pressure_pa, float *temp_c)
+static bool dps310_read(float *pressure_pa, float *temp_c)
 {
     uint8_t st, r[6];
     if (!dps_addr || !rd(0x08, &st, 1) || !(st & 0x10u)) return false;   /* PRS_RDY */
@@ -78,3 +77,61 @@ bool dps310_read(float *pressure_pa, float *temp_c)
     dps310_compensate(&coef, r, pressure_pa, temp_c);
     return true;
 }
+
+/* ---------- BMP280 ---------- */
+
+#define BMP_OSRS     0x33u       /* Temperatur 1-fach, Druck 8-fach, dauernd messen */
+#define BMP_CONFIG   0x04u       /* Pause 0.5 ms, Filter 2 */
+
+static uint8_t bmp_addr;
+static bmp280_calib_t bmp_cal;
+static uint8_t bmp_last[6];
+
+static bool bmp280_init(void (*wait_ms)(uint32_t))
+{
+    bmp_addr = 0;
+    for (uint8_t a = 0x76; a <= 0x77; a++) {
+        uint8_t id = 0, c[BMP280_CALIB_LEN];
+        if (!i2c1_read_regs(a, 0xD0, &id, 1) || id != 0x58u) continue;
+        if (!i2c1_write_reg(a, 0xE0, 0xB6)) continue;   /* Reset */
+        wait_ms(10);
+        /* in zwei Teilen: gleich kurze Zugriffe wie beim DPS310 */
+        if (!i2c1_read_regs(a, 0x88, c, 12) || !i2c1_read_regs(a, 0x94, &c[12], 12)) continue;
+        bmp280_parse_calib(c, &bmp_cal);
+        if (bmp_cal.t1 == 0u || bmp_cal.p1 == 0u) continue;
+        if (!i2c1_write_reg(a, 0xF5, BMP_CONFIG) || !i2c1_write_reg(a, 0xF4, BMP_OSRS)) continue;
+        bmp_addr = a;
+        return true;
+    }
+    return false;
+}
+
+static bool bmp280_read(float *pressure_pa, float *temp_c)
+{
+    uint8_t r[6];
+    if (!i2c1_read_regs(bmp_addr, 0xF7, r, 6)) return false;
+    /* kein "Messung fertig"-Bit: neu ist, was sich geaendert hat. 0x80000 = noch keine Messung */
+    bool same = true;
+    for (int k = 0; k < 6; k++) { same = same && r[k] == bmp_last[k]; bmp_last[k] = r[k]; }
+    if (same || (r[0] == 0x80u && r[1] == 0u)) return false;
+    bmp280_compensate(&bmp_cal, r, pressure_pa, temp_c);
+    return true;
+}
+
+/* ---------- gemeinsamer Zugriff ---------- */
+
+bool baro_init(void (*wait_ms)(uint32_t))
+{
+    bmp_addr = 0;
+    return dps310_init(wait_ms) || bmp280_init(wait_ms);
+}
+
+bool baro_read(float *pressure_pa, float *temp_c)
+{
+    if (dps_addr) return dps310_read(pressure_pa, temp_c);
+    if (bmp_addr) return bmp280_read(pressure_pa, temp_c);
+    return false;
+}
+
+uint8_t baro_address(void) { return dps_addr ? dps_addr : bmp_addr; }
+const char *baro_name(void) { return dps_addr ? "DPS310" : bmp_addr ? "BMP280" : ""; }

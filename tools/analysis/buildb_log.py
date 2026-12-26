@@ -20,6 +20,9 @@ TYPE_NAV = 0xB6                                          # GPS, Kompass, Baromet
 DATA_STRUCT = struct.Struct("<BBI3h3h4HHHB")      # ohne CRC (31 Byte)
 HEADER_STRUCT = struct.Struct("<BBIHH9BHBB")       # 23 Byte (Version 1)
 NAV_STRUCT = struct.Struct("<BBI2i2h3hHBBHB")        # ohne CRC (31 Byte)
+TYPE_ALT = 0xC7                                          # Hoehe halten, Safe Landing (50 Hz)
+ALT_STRUCT = struct.Struct("<BBI5hHHH")              # ohne Reserve und CRC (22 Byte)
+ALT_MODES = ("aus", "halten", "landen", "landen_ohne_baro", "landen_baro_ausgefallen")
 HEADER_V2_EXTRA = struct.Struct("<3HB")             # Byte 23..29: Feedforward, Flags (Version 2)
 
 
@@ -48,6 +51,19 @@ class Flight:
     header: dict
     rows: list = field(default_factory=list)
     nav_rows: list = field(default_factory=list)
+    alt_rows: list = field(default_factory=list)
+
+    def alt_dataframe(self) -> pd.DataFrame:
+        """Hoehenschaetzer und Hoehenregler (50 Hz), leer ohne Barometer"""
+        raw = pd.DataFrame(self.alt_rows, columns=[
+            "t_us", "mode", "h_m", "v_mps", "v_soll_mps", "baro_alt_m", "acc_fehler_mps2",
+            "gas", "schwebegas", "boden_s"])
+        for c, k in {"h_m": 0.01, "v_mps": 0.01, "v_soll_mps": 0.01, "baro_alt_m": 0.01, "acc_fehler_mps2": 0.001,
+                     "gas": 1e-4, "schwebegas": 1e-4, "boden_s": 0.001}.items():
+            raw[c] = raw[c].astype(float) * k
+        raw["schaetzer_ok"] = raw["mode"].astype(int) >= 0x80
+        raw["mode"] = [ALT_MODES[m & 0x7F] if (m & 0x7F) < len(ALT_MODES) else str(m & 0x7F) for m in raw["mode"]]
+        return raw
 
     def nav_dataframe(self) -> pd.DataFrame:
         """GPS, Kompass und Barometer (10 Hz), leer ohne Navigation. Winkel: 0 = Nord, im Uhrzeigersinn."""
@@ -134,6 +150,11 @@ def decode(data: bytes) -> DecodeResult:
                 v = NAV_STRUCT.unpack_from(rec)
                 current.nav_rows.append((v[2], v[1], *v[3:]))
             continue
+        if t == TYPE_ALT:
+            if current is not None:
+                v = ALT_STRUCT.unpack_from(rec)
+                current.alt_rows.append((v[2], v[1], *v[3:]))
+            continue
         unknown += 1
     return DecodeResult(flights=flights, crc_errors=crc_err, unknown=unknown, bytes_used=pos)
 
@@ -153,6 +174,8 @@ def write_csvs(result: DecodeResult, out_dir: str | Path, prefix: str) -> list[P
         df.to_csv(p, index=False)
         if f.nav_rows:                                   # eigene Datei, die Spalten des Fluglogs bleiben gleich
             f.nav_dataframe().to_csv(out / f"{name}_nav.csv", index=False)
+        if f.alt_rows:
+            f.alt_dataframe().to_csv(out / f"{name}_hoehe.csv", index=False)
         meta = dict(f.header)
         meta["samples"] = int(len(df))
         meta["duration_s"] = float((df.t_us.iloc[-1] - df.t_us.iloc[0]) % (1 << 32) / 1e6)

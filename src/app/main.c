@@ -7,7 +7,7 @@
  *   control    4 (hoch)    Gyro Data-Ready     IMU lesen, Lage, PID, Mischer, DShot
  *   rx         3           1 kHz               CRSF-Bytes auswerten, Failsafe-Zeit
  *   log        2           Queue               Flugdaten in den 16-MB-Flash (nur armed)
- *   nav        2           5 ms                GPS, Kompass, Barometer (nur wenn eingeschaltet, nur messen)
+ *   nav        2           5 ms                GPS, Kompass, Barometer (nur wenn eingeschaltet)
  *   usbd       2           USB-Ereignisse      TinyUSB
  *   cli        1           Eingabe             Befehle ueber USB (info, dump, erase, ...)
  *   status     1 (tief)    10 Hz               LEDs, Summer, Akkuspannung
@@ -41,6 +41,7 @@
 #define LOOP_ODR            ICM_ODR_1K
 #define LOOP_HZ             1000u
 #define LOG_DIVIDER         1u       /* 1 = jeder Zyklus (1 kHz), 2 = 500 Hz ... */
+#define ALT_LOG_DIVIDER     20u      /* Hoehendaten mit 50 Hz aufzeichnen */
 #define DSHOT_RATE          DSHOT300
 #define RC_TIMEOUT_MS       250u     /* laenger keine Pakete -> Failsafe */
 #define GYRO_TIMEOUT_MS     5u       /* kein Data-Ready -> Motoren aus */
@@ -85,6 +86,8 @@ typedef struct {
     uint16_t motor[4];
     float    throttle;
     uint8_t  flags;
+    bool     has_alt;                     /* jeder 20. Zyklus: Hoehendaten dabei */
+    logrec_alt_t alt;
 } log_sample_t;
 
 typedef struct {
@@ -124,7 +127,7 @@ static void control_task(void *arg)
     flight_input_t in;
     memset(&in, 0, sizeof(in));
     imu_sample_t imu;
-    uint32_t log_count = 0;
+    uint32_t log_count = 0, alt_log_count = 0;
     uint32_t last_start = 0, t_sum = 0, t_n = 0, t_max = 0;
 
     for (;;) {
@@ -175,6 +178,10 @@ static void control_task(void *arg)
         in.rc_valid = rc_shared.ever_received && age < pdMS_TO_TICKS(RC_TIMEOUT_MS);
         taskEXIT_CRITICAL();
         in.arm_inhibit = g_cli_busy;
+        taskENTER_CRITICAL();                 /* Barometer: Wert und Zaehler gehoeren zusammen */
+        in.baro_alt_m = g_nav.baro_alt_m;
+        in.baro_count = g_nav.baro_count;
+        taskEXIT_CRITICAL();
 
         flight_step(&g_flight, &in);
         /* M1..M4 auf die Ausgaenge verteilen (motorN_out, wie Betaflight "resource MOTOR") */
@@ -185,7 +192,7 @@ static void control_task(void *arg)
         }
         for (int m = 0; m < 4; m++) g_motor_out[m] = out[m];
 
-        if (g_flight.event_armed || g_flight.event_disarmed || g_flight.event_failsafe) {
+        if (g_flight.event_armed || g_flight.event_disarmed || g_flight.event_failsafe || g_flight.event_landed) {
             beep_request = true;
         }
         if (g_flight.event_runaway) {
@@ -209,7 +216,21 @@ static void control_task(void *arg)
             memcpy(s.motor, g_flight.dshot, sizeof(s.motor));
             s.flags = (uint8_t)((g_flight.armed ? LOGREC_FLAG_ARMED : 0u) |
                                 (g_flight.failsafe ? LOGREC_FLAG_FAILSAFE : 0u) |
-                                (g_flight.mode == MODE_ANGLE ? LOGREC_FLAG_ANGLE : 0u));
+                                (g_flight.mode == MODE_ANGLE ? LOGREC_FLAG_ANGLE : 0u) |
+                                (g_flight.alt.mode == ALT_HOLD ? LOGREC_FLAG_HOLD : 0u) |
+                                (g_flight.alt.mode >= ALT_LAND ? LOGREC_FLAG_LAND : 0u));
+            s.has_alt = false;
+            if (++alt_log_count >= ALT_LOG_DIVIDER) {
+                alt_log_count = 0;
+                if (g_flight.alt_est.init || g_flight.alt.mode != ALT_OFF) {
+                    s.has_alt = true;
+                    s.alt = (logrec_alt_t){ .t_us = t0, .mode = (uint8_t)g_flight.alt.mode,
+                        .valid = g_flight.alt_est.valid, .h = g_flight.alt_est.h, .v = g_flight.alt_est.v,
+                        .v_sp = g_flight.alt.target_v, .baro = in.baro_alt_m, .acc_bias = g_flight.alt_est.b,
+                        .throttle_cmd = g_flight.throttle_cmd, .hover = g_flight.alt.hover,
+                        .land_s = g_flight.alt.land_s };
+                }
+            }
             if (xQueueSend(log_queue, &s, 0) != pdTRUE) {
                 g_log_queue_drops++;
             }
@@ -249,7 +270,12 @@ static void send_telemetry(int kind)
     } else {
         /* wie Betaflight: "*" = nicht gearmt, "!FS!" = Failsafe */
         const bool angle = g_flight.mode == MODE_ANGLE;
+        const alt_mode_t alt = g_flight.alt.mode;
         const char *m = g_flight.failsafe ? "!FS!"
+                      : alt == ALT_HOLD ? "HOLD"
+                      : alt == ALT_LAND ? "LAND"
+                      : alt == ALT_LAND_LEVEL ? "NOBARO"     /* nur waagrecht, Gas vom Piloten */
+                      : alt == ALT_LAND_BLIND ? "LAND!"
                       : g_flight.armed ? (angle ? "ANGL" : "ACRO")
                       : (angle ? "ANGL*" : "ACRO*");
         n = crsf_build_flight_mode(fr, m);
@@ -376,6 +402,10 @@ static void log_task(void *arg)
             if (g_nav_log_queue) xQueueReset(g_nav_log_queue);
         }
         bb_append(&g_blackbox, rec);
+        if (s.has_alt && armed) {
+            logrec_encode_alt(&s.alt, rec);
+            bb_append(&g_blackbox, rec);
+        }
         if (g_nav_log_queue && xQueueReceive(g_nav_log_queue, rec, 0) == pdTRUE) bb_append(&g_blackbox, rec);
         if (!armed) bb_flush(&g_blackbox);       /* Ende eines Flugs: Seite abschliessen */
         xSemaphoreGive(g_flash_mutex);

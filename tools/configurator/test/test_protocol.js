@@ -102,6 +102,8 @@ function testNav() {
   const f = FC.decodeLog(new Uint8Array(fs.readFileSync(file)));
   ok(f.flights.length === 1 && f.crcErrors === 0 && f.unknown === 0, 'lesbar');
   ok(f.flights[0].samples === 1 && f.flights[0].nav.length === 1, 'Anzahl');
+  const al = f.flights[0].alt[0];
+  ok(f.unknown === 0 && al.mode === 2 && al.valid && al.h_m === 3.21 && al.v_mps === -0.55 && al.gas === 0.345 && al.schwebegas === 0.36, 'Hoehendaten');
   const n = f.flights[0].nav[0];
   near(n.lat, 47.5192, 1e-7, 'lat'); near(n.lon, -8.5411, 1e-7, 'lon'); near(n.baro_alt_m, -1.25, 1e-9, 'baro');
   near(n.vel_d, -0.5, 1e-9, 'vel_d'); near(n.heading_deg, 271.5, 1e-9, 'heading'); near(n.home_dist_m, 123.4, 1e-9, 'dist');

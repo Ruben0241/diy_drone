@@ -78,6 +78,7 @@ void nav_on_baro(nav_t *n, float pressure_pa, float temp_c, bool armed, uint32_t
     /* erster Wert erst im Flug: kein Bezug -> diesen Wert nehmen */
     if (n->ground_pa <= 0.0f) n->ground_pa = pressure_pa;
     n->baro_alt_m = baro_altitude_m(pressure_pa, n->ground_pa);
+    if (++n->baro_count == 0u) n->baro_count = 1u;
 }
 
 static bool fresh(uint32_t t, uint32_t now, uint32_t timeout) { return t != 0u && now - t < timeout; }

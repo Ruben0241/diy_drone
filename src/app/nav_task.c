@@ -1,8 +1,9 @@
 /*
  * nav_task.c - GPS, Kompass und Barometer einlesen (Return Home, Stufe 1)
  *
- * Laeuft nur, wenn gps_uart oder nav_i2c eingeschaltet ist. Der Task misst und zeichnet auf,
- * er gibt nichts an den Regel-Task weiter. Faellt ein Sensor aus, fliegt die Drohne normal weiter.
+ * Laeuft nur, wenn gps_uart oder nav_i2c eingeschaltet ist. Der Regel-Task liest nur die
+ * Barometerhoehe (Hoehe halten, Safe Landing) und prueft selbst, ob neue Werte kommen.
+ * Faellt ein Sensor aus, fliegt die Drohne normal weiter.
  */
 #include <string.h>
 
@@ -118,8 +119,8 @@ static void nav_task(void *arg)
             if ((!g_nav_status.mag_found || !baro_found) && !armed && now - t_sensor_try >= SENSOR_RETRY_MS) {
                 i2c1_init();
                 if (!g_nav_status.mag_found) g_nav_status.mag_found = qmc5883l_init();
-                if (!baro_found) baro_found = dps310_init(wait_ms);
-                g_nav_status.baro_addr = dps310_address();
+                if (!baro_found) baro_found = baro_init(wait_ms);
+                g_nav_status.baro_addr = baro_address();
                 now = t_sensor_try = t_mag = t_baro = xTaskGetTickCount();
             }
             float g[3], p, t;
@@ -134,7 +135,7 @@ static void nav_task(void *arg)
                 }
             }
             if (baro_found) {
-                if (dps310_read(&p, &t)) {
+                if (baro_read(&p, &t)) {
                     t_baro = now;
                     nav_on_baro(&n, p, t, armed, now);
                 } else if (now - t_baro > SENSOR_STALE_MS) {

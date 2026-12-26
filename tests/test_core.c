@@ -21,6 +21,7 @@
 #include "nav.h"
 #include "ubx.h"
 #include "dps310_calc.h"
+#include "bmp280_calc.h"
 #include <stdlib.h>
 
 static int failures = 0;
@@ -1297,8 +1298,184 @@ static void test_nav(void)
         logrec_encode_header(&h, rec); fwrite(rec, 1, sizeof(rec), fp);
         logrec_encode_data(&dr, rec);  fwrite(rec, 1, sizeof(rec), fp);
         logrec_encode_nav(&s, 1000, rec); CHECK(logrec_crc_ok(rec)); fwrite(rec, 1, sizeof(rec), fp);
+        const logrec_alt_t al = { .t_us = 1000u, .mode = ALT_LAND, .valid = true, .h = 3.21f, .v = -0.55f, .v_sp = -0.5f,
+                                  .baro = 3.3f, .acc_bias = 0.123f, .throttle_cmd = 0.345f, .hover = 0.36f, .land_s = 0.25f };
+        logrec_encode_alt(&al, rec); CHECK(logrec_crc_ok(rec)); fwrite(rec, 1, sizeof(rec), fp);
         fclose(fp);
     }
+}
+
+/* ---------- Barometer BMP280 ---------- */
+
+static void test_bmp280(void)
+{
+    printf("BMP280 (Rechenbeispiel aus dem Bosch-Datenblatt)\n");
+    const int v[12] = { 27504, 26435, -1000, 36477, -10685, 3024, 2855, 140, -7, 15500, -14600, 6000 };
+    uint8_t b[BMP280_CALIB_LEN];
+    for (int k = 0; k < 12; k++) { b[2 * k] = (uint8_t)(v[k] & 0xFF); b[2 * k + 1] = (uint8_t)((v[k] >> 8) & 0xFF); }
+    bmp280_calib_t c;
+    bmp280_parse_calib(b, &c);
+    CHECK(c.t1 == 27504 && c.t3 == -1000 && c.p1 == 36477 && c.p9 == 6000);
+    const uint32_t p = 415148, t = 519888;
+    const uint8_t r[6] = { (uint8_t)(p >> 12), (uint8_t)(p >> 4), (uint8_t)(p << 4),
+                           (uint8_t)(t >> 12), (uint8_t)(t >> 4), (uint8_t)(t << 4) };
+    float pa, temp;
+    bmp280_compensate(&c, r, &pa, &temp);
+    CHECK_NEAR(temp, 25.08, 0.011);
+    CHECK_NEAR(pa, 100653.27, 1.0);
+}
+
+/* ---------- Hoehe halten, Safe Landing ---------- */
+
+#define ALT_TEST_HOLD 8
+#define ALT_TEST_LAND 9
+
+static uint16_t us_ch(float us) { return (uint16_t)((us - 1500.0f) / 0.625f + 992.0f); }
+
+/* n Zyklen; Barometer mit 20 Hz auf Hoehe *h, falls h != NULL */
+static void alt_run(flight_t *f, flight_input_t *in, int n, const float *h)
+{
+    for (int k = 0; k < n; k++) {
+        if (h && k % 50 == 0) { in->baro_alt_m = *h; in->baro_count++; }
+        flight_step(f, in);
+    }
+}
+
+static void alt_setup(flight_t *f, flight_input_t *in, const float *h, bool enabled)
+{
+    flight_config_t c;
+    flight_default_config(&c);
+    if (enabled) { c.alt.hold_ch = ALT_TEST_HOLD; c.alt.land_ch = ALT_TEST_LAND; }
+    flight_init(f, &c);
+    memset(in, 0, sizeof(*in));
+    in->acc_g[2] = 1.0f;
+    in->rc_valid = true;
+    for (unsigned i = 0; i < CRSF_NUM_CHANNELS; i++) in->channels[i] = 992;
+    in->channels[CH_THROTTLE] = CRSF_CHANNEL_MIN;
+    in->channels[CH_ARM] = in->channels[ALT_TEST_HOLD - 1] = in->channels[ALT_TEST_LAND - 1] = us_ch(1000);
+    alt_run(f, in, 3000, h);
+    in->channels[CH_ARM] = us_ch(2000);
+    alt_run(f, in, 10, h);
+}
+
+static uint16_t thr_ch(float t) { return (uint16_t)(CRSF_CHANNEL_MIN + t * (CRSF_CHANNEL_MAX - CRSF_CHANNEL_MIN) + 0.5f); }
+
+static void test_altitude(void)
+{
+    printf("Hoehe halten und Safe Landing\n");
+    static flight_t f;
+    flight_input_t in;
+    const float h = 5.0f;
+
+    /* Schaetzer: Nullpunktfehler des Beschleunigungssensors wird gelernt */
+    alt_est_t e;
+    alt_est_init(&e);
+    for (int k = 0; k < 20000; k++) {
+        alt_est_predict(&e, 0.3f, 0.001f);
+        if (k % 50 == 0) alt_est_correct(&e, 2.0f);
+    }
+    CHECK(e.valid);
+    CHECK_NEAR(e.h, 2.0, 0.05); CHECK_NEAR(e.v, 0.0, 0.05); CHECK_NEAR(e.b, 0.3, 0.03);
+    alt_est_correct(&e, NAN);
+    CHECK(isfinite(e.h));
+    for (int k = 0; k < 400; k++) alt_est_predict(&e, 0.0f, 0.001f);
+    CHECK(!e.valid && !e.init);                       /* Barometer weg -> nicht mehr brauchbar */
+
+    /* Ab Werk aus: die Schalterkanaele bewirken nichts */
+    alt_setup(&f, &in, &h, false);
+    CHECK(f.armed);
+    in.channels[CH_THROTTLE] = thr_ch(0.36f);
+    in.channels[ALT_TEST_HOLD - 1] = in.channels[ALT_TEST_LAND - 1] = us_ch(2000);
+    alt_run(&f, &in, 500, &h);
+    CHECK(f.alt.mode == ALT_OFF && f.throttle_cmd == f.throttle && f.mode == MODE_RATE);
+
+    /* Hoehe halten: ein -> Angle-Mode, Gas bleibt; aus -> Stick gilt wieder */
+    alt_setup(&f, &in, &h, true);
+    in.channels[CH_THROTTLE] = thr_ch(0.36f);
+    alt_run(&f, &in, 3000, &h);
+    in.channels[ALT_TEST_HOLD - 1] = us_ch(2000);
+    alt_run(&f, &in, 200, &h);
+    CHECK(f.alt.mode == ALT_HOLD && f.mode == MODE_ANGLE);
+    CHECK_NEAR(f.throttle_cmd, 0.36, 0.03);
+    in.channels[ALT_TEST_HOLD - 1] = us_ch(1000);
+    in.channels[CH_THROTTLE] = thr_ch(0.30f);
+    alt_run(&f, &in, 700, &h);
+    CHECK(f.alt.mode == ALT_OFF);
+    CHECK_NEAR(f.throttle_cmd, 0.30, 0.002);
+
+    /* Barometer faellt beim Halten aus -> Pilot, und nicht von selbst wieder ein */
+    in.channels[ALT_TEST_HOLD - 1] = us_ch(2000);
+    alt_run(&f, &in, 200, &h);
+    CHECK(f.alt.mode == ALT_HOLD);
+    alt_run(&f, &in, 400, NULL);
+    CHECK(f.alt.mode == ALT_OFF && f.armed);
+    alt_run(&f, &in, 4000, &h);
+    CHECK(f.alt.mode == ALT_OFF);
+
+    /* Schalter schon vor dem Start ein -> schaltet sich im Flug nicht von selbst ein */
+    alt_setup(&f, &in, &h, true);
+    in.channels[ALT_TEST_HOLD - 1] = us_ch(2000);
+    alt_run(&f, &in, 100, &h);
+    in.channels[CH_THROTTLE] = thr_ch(0.36f);
+    const float ground = 0.0f;
+    alt_setup(&f, &in, &ground, true);
+    in.channels[ALT_TEST_HOLD - 1] = us_ch(2000);
+    alt_run(&f, &in, 100, &ground);
+    in.channels[CH_THROTTLE] = thr_ch(0.36f);
+    alt_run(&f, &in, 3000, &h);
+    CHECK(f.alt.mode == ALT_OFF);
+
+    /* Landung: Sticks voll ausgeschlagen -> trotzdem waagrecht, erst nach dem Loslassen wieder steuerbar */
+    alt_setup(&f, &in, &h, true);
+    in.channels[CH_THROTTLE] = thr_ch(0.36f);
+    alt_run(&f, &in, 3000, &h);
+    in.channels[CH_ROLL] = CRSF_CHANNEL_MAX;
+    in.channels[ALT_TEST_LAND - 1] = us_ch(2000);
+    alt_run(&f, &in, 100, &h);
+    CHECK(f.alt.mode == ALT_LAND);
+    CHECK_NEAR(f.setpoint[AXIS_ROLL], -5.0f * f.attitude_deg[0], 0.5);
+    in.channels[CH_ROLL] = 992;
+    alt_run(&f, &in, 200, &h);
+    in.channels[CH_ROLL] = CRSF_CHANNEL_MAX;
+    alt_run(&f, &in, 200, &h);
+    CHECK_NEAR(f.setpoint[AXIS_ROLL] + 5.0f * f.attitude_deg[0], 5.0 * 15.0, 1.5);   /* hoechstens 15 Grad */
+    in.channels[CH_ROLL] = 992;
+    /* "sinkt nicht, beschleunigt nicht, Gas sinkt": Boden -> Motoren aus, Neustart nur nach Schalter aus/ein */
+    alt_run(&f, &in, 12000, &h);
+    CHECK(!f.armed);
+    CHECK(f.dshot[0] == 0 && f.dshot[3] == 0);
+    alt_run(&f, &in, 2000, &h);
+    CHECK(!f.armed && (f.arm_block & ARM_BLOCK_LAND));
+
+    /* Arm-Schalter aus und Funkverlust stoppen die Motoren auch waehrend der Landung sofort */
+    for (int k = 0; k < 2; k++) {
+        alt_setup(&f, &in, &h, true);
+        in.channels[CH_THROTTLE] = thr_ch(0.36f);
+        alt_run(&f, &in, 3000, &h);
+        in.channels[ALT_TEST_LAND - 1] = us_ch(2000);
+        alt_run(&f, &in, 100, &h);
+        CHECK(f.armed && f.alt.mode == ALT_LAND);
+        if (k == 0) in.channels[CH_ARM] = us_ch(1000); else in.rc_valid = false;
+        alt_run(&f, &in, 1, &h);
+        CHECK(!f.armed && f.dshot[0] == 0 && f.alt.mode == ALT_OFF);
+    }
+
+    /* Landung ohne Barometer: nur waagrecht, Gas bleibt beim Piloten */
+    alt_setup(&f, &in, NULL, true);
+    in.channels[CH_THROTTLE] = thr_ch(0.40f);
+    alt_run(&f, &in, 1000, NULL);
+    in.channels[ALT_TEST_LAND - 1] = us_ch(2000);
+    alt_run(&f, &in, 3000, NULL);
+    CHECK(f.armed && f.alt.mode == ALT_LAND_LEVEL && f.mode == MODE_ANGLE);
+    CHECK_NEAR(f.throttle_cmd, 0.40, 0.002);
+
+    /* Aufzeichnung */
+    const logrec_alt_t a = { .t_us = 1234567u, .mode = ALT_LAND, .valid = true, .h = 3.21f, .v = -0.55f, .v_sp = -0.5f,
+                             .baro = 3.3f, .acc_bias = 0.123f, .throttle_cmd = 0.345f, .hover = 0.36f, .land_s = 0.25f };
+    uint8_t rec[LOGREC_SIZE];
+    logrec_encode_alt(&a, rec);
+    CHECK(logrec_crc_ok(rec) && rec[0] == LOGREC_TYPE_ALT && rec[1] == (0x80u | ALT_LAND));
+    CHECK((int16_t)(rec[8] | (rec[9] << 8)) == -55);
 }
 
 int main(int argc, char **argv)
@@ -1322,6 +1499,8 @@ int main(int argc, char **argv)
     test_params();
     test_ubx();
     test_nav();
+    test_bmp280();
+    test_altitude();
     test_logrec(argc > 1 ? argv[1] : NULL);
     test_blackbox();
     printf("\n%d Pruefungen, %d Fehler\n", checks, failures);

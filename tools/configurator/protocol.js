@@ -20,6 +20,7 @@
     { bit: 1 << 7, key: 'MOTOR_TEST', text: 'Motortest aktiv', hint: 'Motortest beenden' },
     { bit: 1 << 8, key: 'MOTOR_MAP', text: 'Motor-Zuordnung ungültig', hint: 'motor1_out..motor4_out: jeder Ausgang genau einmal' },
     { bit: 1 << 9, key: 'GYRO_FAIL', text: 'Gyro antwortet nicht', hint: 'Hardwarefehler – neu starten' },
+    { bit: 1 << 10, key: 'LAND', text: 'Safe-Landing-Schalter ist ein', hint: 'Schalter für Safe Landing (land_ch) ausschalten' },
   ];
   FC.armBlockList = function (mask) {
     return FC.ARM_BLOCKS.filter(b => (mask & b.bit) !== 0);
@@ -163,7 +164,7 @@
   FC.StreamSplitter = StreamSplitter;
 
   /* ---------- Flugdaten (src/core/logrec.h) ---------- */
-  const REC = 32, T_DATA = 0xA5, T_HEADER = 0x5A, T_PAD = 0x00, T_NAV = 0xB6;
+  const REC = 32, T_DATA = 0xA5, T_HEADER = 0x5A, T_PAD = 0x00, T_NAV = 0xB6, T_ALT = 0xC7;
 
   const CRC_TABLE = (() => {
     const t = new Uint8Array(256);
@@ -215,12 +216,12 @@
           const f = data[pos + 29];
           h.iterm_relax = !!(f & 1); h.tpa = !!(f & 2); h.runaway_prevention = !!(f & 4);
         }
-        current = { index: flights.length + 1, header: h, rows: [], nav: [] };
+        current = { index: flights.length + 1, header: h, rows: [], nav: [], alt: [] };
         flights.push(current);
         continue;
       }
       if (t === T_DATA) {
-        if (!current) { current = { index: flights.length + 1, header: {}, rows: [], nav: [] }; flights.push(current); }
+        if (!current) { current = { index: flights.length + 1, header: {}, rows: [], nav: [], alt: [] }; flights.push(current); }
         current.rows.push([
           dv.getUint32(pos + 2, true),                                   // t_us
           dv.getInt16(pos + 6, true) / 10, dv.getInt16(pos + 8, true) / 10, dv.getInt16(pos + 10, true) / 10,
@@ -244,6 +245,15 @@
           vel_n: dv.getInt16(pos + 18, true) / 100, vel_e: dv.getInt16(pos + 20, true) / 100, vel_d: dv.getInt16(pos + 22, true) / 100,
           heading_deg: dv.getUint16(pos + 24, true) / 10, sats: data[pos + 26], h_acc_m: data[pos + 27] / 10,
           home_dist_m: dv.getUint16(pos + 28, true) / 10, home_bearing_deg: data[pos + 30] * 2,
+        });
+        continue;
+      }
+      if (t === T_ALT) {                                               // Hoehe halten, Safe Landing (50 Hz)
+        if (current) current.alt.push({
+          t_us: dv.getUint32(pos + 2, true), mode: data[pos + 1] & 0x7F, valid: !!(data[pos + 1] & 0x80),
+          h_m: dv.getInt16(pos + 6, true) / 100, v_mps: dv.getInt16(pos + 8, true) / 100,
+          v_soll_mps: dv.getInt16(pos + 10, true) / 100, baro_alt_m: dv.getInt16(pos + 12, true) / 100,
+          gas: dv.getUint16(pos + 16, true) / 10000, schwebegas: dv.getUint16(pos + 18, true) / 10000,
         });
         continue;
       }

@@ -28,7 +28,7 @@ add_executable(firmware.elf
     ${LIB}/cmsis_device_f7/Source/Templates/gcc/startup_stm32f722xx.s
 
     # Hardwareunabhaengiger Kern
-    src/core/biquad.c
+    src/core/alt.c src/core/bmp280_calc.c src/core/biquad.c
     src/core/blackbox.c
     src/core/crsf.c
     src/core/dps310_calc.c
