@@ -8,7 +8,7 @@
 #include <string.h>
 
 #include "app_shared.h"
-#include "i2c1.h"
+#include "i2c.h"
 #include "navsensors.h"
 #include "rx_uart.h"
 #include "system.h"
@@ -47,10 +47,13 @@ bool nav_request_scan(nav_scan_result_t *out)
 static void do_scan(void)
 {
     memset(&scan_result, 0, sizeof(scan_result));
-    for (uint8_t a = 0x08; a < 0x78; a++) {
-        if (!i2c1_probe(a)) continue;
-        if (scan_result.count < sizeof(scan_result.addr)) scan_result.addr[scan_result.count] = a;
-        scan_result.count++;
+    for (unsigned bus = 0; bus < g_nav_status.mag_bus; bus++) {
+        for (uint8_t a = 0x08; a < 0x78; a++) {
+            if (!i2c_probe((i2c_bus_t)bus, a)) continue;
+            uint8_t *n = &scan_result.count[bus];
+            if (*n < sizeof(scan_result.addr[bus])) scan_result.addr[bus][*n] = a;
+            (*n)++;
+        }
     }
     __DMB();
     scan_request = false;
@@ -83,7 +86,11 @@ static void nav_task(void *arg)
     uint32_t t_gps_try = 0, t_sensor_try = 0, t_mag = 0, t_baro = 0, t_log = 0;
     bool baro_found = false;
 
-    if (g_nav_status.i2c_configured) i2c1_init();
+    const i2c_bus_t mag_bus = g_nav_status.mag_bus == 2u ? I2C_BUS_2 : I2C_BUS_1;
+    if (g_nav_status.i2c_configured) {
+        i2c_init(I2C_BUS_1);
+        if (mag_bus != I2C_BUS_1) i2c_init(mag_bus);
+    }
     if (g_nav_status.gps_configured) gps_configure(bauds[0]);
     t_gps_try = xTaskGetTickCount();
     t_sensor_try = t_gps_try - SENSOR_RETRY_MS;
@@ -117,15 +124,19 @@ static void nav_task(void *arg)
         if (g_nav_status.i2c_configured) {
             if (scan_request && !armed) do_scan();
             if ((!g_nav_status.mag_found || !baro_found) && !armed && now - t_sensor_try >= SENSOR_RETRY_MS) {
-                i2c1_init();
-                if (!g_nav_status.mag_found) g_nav_status.mag_found = qmc5883l_init();
+                /* nur den Bus neu starten, an dem etwas fehlt */
+                if (!baro_found || mag_bus == I2C_BUS_1) i2c_init(I2C_BUS_1);
+                if (!g_nav_status.mag_found) {
+                    if (mag_bus != I2C_BUS_1) i2c_init(mag_bus);
+                    g_nav_status.mag_found = mag_init(mag_bus, wait_ms);
+                }
                 if (!baro_found) baro_found = baro_init(wait_ms);
                 g_nav_status.baro_addr = baro_address();
                 now = t_sensor_try = t_mag = t_baro = xTaskGetTickCount();
             }
             float g[3], p, t;
             if (g_nav_status.mag_found) {
-                if (qmc5883l_read(g)) {
+                if (mag_read(g)) {
                     t_mag = now;
                     memcpy(g_nav_status.mag_raw, g, sizeof(g));
                     g_nav_status.mag_count++;
@@ -166,6 +177,7 @@ void nav_task_start(const flight_config_t *cfg)
     nav_init(&g_nav);
     g_nav_status.gps_configured = cfg->gps_uart >= 1.0f;
     g_nav_status.i2c_configured = cfg->nav_i2c >= 0.5f;
+    g_nav_status.mag_bus = cfg->nav_i2c >= 1.5f ? 2u : 1u;
     if (!g_nav_status.gps_configured && !g_nav_status.i2c_configured) return;
     g_nav_log_queue = xQueueCreate(4, LOGREC_SIZE);
     configASSERT(g_nav_log_queue != NULL);

@@ -31,3 +31,6 @@ void     gps_uart_reserve(int uart);          /* 0 = kein GPS */
 bool     gps_uart_open(uint32_t baud);        /* auch zum Wechseln der Baudrate; false = kein UART */
 bool     gps_uart_read(uint8_t *byte);
 void     gps_uart_write(const uint8_t *data, uint32_t len);   /* blockierend, bis alles gesendet ist */
+
+/* vor rx_uart_init: UART nicht verwenden, seine Pins gehoeren z. B. zu I2C2 */
+void rx_uart_exclude(int uart);

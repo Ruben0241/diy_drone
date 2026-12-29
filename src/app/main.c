@@ -22,6 +22,7 @@
 #include "task.h"
 
 #include "board.h"
+#include "dshot_dir.h"
 #include "dshot_tim3.h"
 #include "flash_w25q.h"
 #include "icm42688.h"
@@ -69,6 +70,8 @@ volatile float     g_motor_test_value[4];
 volatile uint32_t  g_motor_test_until_ms;
 volatile bool      g_acc_cal_request;
 volatile bool      g_gyro_cal_request;
+volatile uint8_t   g_motor_dir_request;
+volatile motor_dir_state_t g_motor_dir_state;
 volatile uint8_t   g_rx_uart;
 volatile uint16_t  g_motor_out[4];
 volatile uint8_t   g_battery_cells;
@@ -127,6 +130,7 @@ static void control_task(void *arg)
     flight_input_t in;
     memset(&in, 0, sizeof(in));
     imu_sample_t imu;
+    dshot_dir_t dir_cmd = { 0, 0, 0 };
     uint32_t log_count = 0, alt_log_count = 0;
     uint32_t last_start = 0, t_sum = 0, t_n = 0, t_max = 0;
 
@@ -187,7 +191,24 @@ static void control_task(void *arg)
         /* M1..M4 auf die Ausgaenge verteilen (motorN_out, wie Betaflight "resource MOTOR") */
         uint16_t out[4];
         flight_map_outputs(&g_flight, out);
-        if (!dshot_write(out)) {
+        if (g_motor_dir_request && dir_cmd.step == 0) {
+            dshot_dir_start(&dir_cmd, g_motor_dir_request >> 4, g_motor_dir_request & 0x0F);
+            g_motor_dir_request = 0;
+        }
+        bool sent;
+        if (dir_cmd.step != 0 && (g_flight.armed || in.motor_test || out[0] || out[1] || out[2] || out[3])) {
+            dir_cmd.step = 0;                 /* Motoren sollen laufen: Umstellen abbrechen */
+            g_motor_dir_state = MOTOR_DIR_ABORTED;
+        }
+        if (dir_cmd.step != 0) {
+            sent = dshot_dir_values(&dir_cmd, out) ? dshot_write_command(out) : dshot_write(out);
+            if (sent) dshot_dir_advance(&dir_cmd);
+            if (dir_cmd.step == 0) g_motor_dir_state = MOTOR_DIR_DONE;
+            for (int m = 0; m < 4; m++) out[m] = 0;      /* Anzeige: Motoren stehen */
+        } else {
+            sent = dshot_write(out);
+        }
+        if (!sent) {
             g_loop_overruns++;
         }
         for (int m = 0; m < 4; m++) g_motor_out[m] = out[m];
@@ -540,6 +561,12 @@ int main(void)
     /* Der Empfaenger hat Vorrang: gleicher UART fuer beide -> kein GPS */
     if (boot_cfg.gps_uart == boot_cfg.rx_uart) boot_cfg.gps_uart = 0.0f;
     gps_uart_reserve((int)boot_cfg.gps_uart);
+    /* Kompass an T3/R3 (I2C2) teilt sich die Pads mit UART3. Ein dort fest eingestellter Empfaenger
+     * oder GPS hat Vorrang, die Empfaengersuche laesst UART3 aus. */
+    if (boot_cfg.nav_i2c >= 1.5f) {
+        if (boot_cfg.rx_uart == 3.0f || boot_cfg.gps_uart == 3.0f) boot_cfg.nav_i2c = 1.0f;
+        else rx_uart_exclude(3);
+    }
     rx_uart_init((int)boot_cfg.rx_uart, CRSF_BAUDRATE);
 
     icm42688_drdy_callback = on_gyro_drdy;

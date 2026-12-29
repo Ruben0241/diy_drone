@@ -62,7 +62,7 @@ void dshot_init(dshot_rate_t rate)
     initialized = true;
 }
 
-bool dshot_write(const uint16_t values[4])
+static bool write_frames(const uint16_t values[4], bool telemetry)
 {
     if (!initialized) return false;
 
@@ -70,7 +70,7 @@ bool dshot_write(const uint16_t values[4])
     if (DMA_STREAM->CR & DMA_SxCR_EN) return false;
 
     for (uint32_t m = 0; m < MOTORS; m++) {
-        const uint16_t frame = dshot_make_frame(values[m], false);
+        const uint16_t frame = dshot_make_frame(values[m], telemetry && values[m] != 0u);
         dshot_fill_buffer(&dma_buffer[m], MOTORS, frame, ticks_zero, ticks_one);
     }
 
@@ -80,6 +80,9 @@ bool dshot_write(const uint16_t values[4])
     DMA_STREAM->CR |= DMA_SxCR_EN;
     return true;
 }
+
+bool dshot_write(const uint16_t values[4]) { return write_frames(values, false); }
+bool dshot_write_command(const uint16_t values[4]) { return write_frames(values, true); }
 
 void dshot_emergency_stop(void)
 {
