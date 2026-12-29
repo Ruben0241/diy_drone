@@ -22,6 +22,8 @@ add_executable(test_core
     ${CORE}/telemetry.c
     ${CORE}/nav.c
     ${CORE}/ubx.c
+    ${CORE}/mag_calc.c
+    ${CORE}/dshot_dir.c
     ${CORE}/dps310_calc.c
     ${CORE}/bmp280_calc.c
 )

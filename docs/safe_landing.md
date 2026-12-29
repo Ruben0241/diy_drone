@@ -46,7 +46,7 @@ Ab Werk ausgeschaltet (`hold_ch 0`, `land_ch 0`). Dann verhält sich die Firmwar
 ## Einrichten
 
 ```
-set nav_i2c 1
+set nav_i2c 1      (2, wenn der Kompass an T3/R3 angeschlossen ist)
 set hold_ch <Kanal>
 set land_ch <Kanal>
 save

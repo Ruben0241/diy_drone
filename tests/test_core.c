@@ -11,6 +11,8 @@
 #include "crsf.h"
 #include "logrec.h"
 #include "dshot.h"
+#include "dshot_dir.h"
+#include "mag_calc.h"
 #include "flight.h"
 #include "mahony.h"
 #include "mixer.h"
@@ -1158,6 +1160,85 @@ static void mag_for(float heading, float roll, float pitch, float out[3])
     out[2] = (float)(-ly * sin(r) + z1 * cos(r));
 }
 
+/* Drehrichtung im ESC: genau die Befehlsfolge, die BLHeli_S erwartet, nur fuer einen Motor */
+static void test_dshot_dir(void)
+{
+    printf("Drehrichtung im ESC\n");
+    for (int motor = 0; motor < 4; motor++) for (int dir = 1; dir <= 2; dir++) {
+        dshot_dir_t d = { 0, 0, 0 };
+        dshot_dir_start(&d, motor, dir);
+        /* ESC nachbilden: schaut alle 10 ms nach, fuehrt nach mindestens 7 gleichen Befehlen einmal aus */
+        int cmd = 0, cnt = 0, dirs = 0, saves = 0, frames = 0, wrong = 0;
+        while (d.step && frames < 2000) {
+            uint16_t v[4];
+            const bool tlm = dshot_dir_values(&d, v);
+            for (int m = 0; m < 4; m++) if (m != motor && v[m]) wrong++;
+            if (v[motor] >= DSHOT_MIN_THROTTLE || (v[motor] && !tlm)) wrong++;
+            if (v[motor]) {
+                if (v[motor] == cmd) cnt++; else { cmd = v[motor]; cnt = 0; }
+            }
+            if (frames % 10 == 9 && cmd && cnt >= 6) {
+                if (cmd == 6 + dir && !saves) dirs++;
+                else if (cmd == 12 && dirs) saves++;
+                else wrong++;
+                cmd = 0; cnt = 0;
+            }
+            dshot_dir_advance(&d);
+            frames++;
+        }
+        CHECK(dirs == 1 && saves == 1 && wrong == 0 && d.step == 0);
+    }
+}
+
+static void test_compass(void)
+{
+    printf("Kompass-Chips und Einbaurichtung\n");
+    /* gleiches Feld (0.2, -0.1, -0.4 G) aus allen drei Chips */
+    static const struct { mag_type_t t; double lsb; int ysign; } chips[] = {
+        { MAG_QMC5883L, 3000, 1 }, { MAG_QMC5883P, 3750, 1 }, { MAG_IST8310, 330, -1 } };
+    for (int c = 0; c < 3; c++) {
+        const double f[3] = { 0.2, -0.1 * chips[c].ysign, -0.4 };
+        uint8_t b[6];
+        for (int k = 0; k < 3; k++) {
+            const int16_t v = (int16_t)lround(f[k] * chips[c].lsb);
+            b[2 * k] = (uint8_t)((uint16_t)v & 0xFF); b[2 * k + 1] = (uint8_t)((uint16_t)v >> 8);
+        }
+        float g[3];
+        mag_convert(chips[c].t, b, g);
+        CHECK_NEAR(g[0], 0.2, 2e-3); CHECK_NEAR(g[1], -0.1, 2e-3); CHECK_NEAR(g[2], -0.4, 2e-3);
+    }
+    /* Einbaurichtung: Modul in jeder der 8 Lagen, Nase bis 20 Grad neben Norden, mit Offset */
+    const float off[3] = { 0.15f, -0.08f, 0.22f };
+    for (int al = 0; al < 8; al++) for (int h = -20; h <= 20; h += 10) {
+        float body[3], raw[3] = { 0, 0, 0 }, err;
+        mag_for((float)h, 0, 0, body);
+        for (int k = 0; k < 3; k++) {              /* Umkehrung der Drehung: transponieren */
+            float e[3] = { 0, 0, 0 }, col[3];
+            e[k] = 1;
+            nav_align_mag(al, e, col);
+            raw[k] = col[0] * body[0] + col[1] * body[1] + col[2] * body[2] + off[k];
+        }
+        CHECK(nav_find_align(raw, off, &err) == al);
+        CHECK_NEAR(err, h, 0.1);
+        /* nach dem Einstellen stimmt der Kurs */
+        nav_t n;
+        nav_config_t c;
+        memset(&c, 0, sizeof(c));
+        memcpy(c.mag_offset, off, sizeof(off));
+        c.mag_align = (float)al;
+        nav_init(&n);
+        nav_on_mag(&n, &c, raw, 0, 0, 10);
+        CHECK_NEAR(n.heading_deg, h < 0 ? h + 360 : h, 0.1);
+    }
+    float m[3], err;
+    const float zero[3] = { 0, 0, 0 };
+    mag_for(45, 0, 0, m);
+    CHECK(nav_find_align(m, zero, &err) == -1);              /* zwischen zwei Richtungen */
+    mag_for(0, 0, 0, m);
+    for (int k = 0; k < 3; k++) m[k] *= 3.0f;
+    CHECK(nav_find_align(m, zero, &err) == -1);              /* Magnet oder Strom in der Naehe */
+}
+
 static void test_nav(void)
 {
     printf("Navigation\n");
@@ -1604,6 +1685,8 @@ int main(int argc, char **argv)
     test_params();
     test_ubx();
     test_nav();
+    test_compass();
+    test_dshot_dir();
     test_bmp280();
     test_altitude();
     test_logrec(argc > 1 ? argv[1] : NULL);

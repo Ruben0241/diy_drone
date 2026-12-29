@@ -17,5 +17,7 @@ typedef enum { DSHOT150 = 150, DSHOT300 = 300, DSHOT600 = 600 } dshot_rate_t;
 void dshot_init(dshot_rate_t rate);
 /* values: 0 = aus, 48..2047 = Gas; Reihenfolge M1..M4 */
 bool dshot_write(const uint16_t values[4]);
+/* Befehle 1..47 an den ESC: gleich, aber mit Telemetrie-Bit */
+bool dshot_write_command(const uint16_t values[4]);
 /* Notaus: Ausgaenge sofort auf low (z. B. im Fehler-Handler) */
 void dshot_emergency_stop(void);

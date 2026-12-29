@@ -40,6 +40,24 @@ void nav_align_mag(int align, const float in[3], float out[3])
     out[2] = z;
 }
 
+int nav_find_align(const float mag_gauss[3], const float offset[3], float *error_deg)
+{
+    float s[3], b[3], best = 360.0f;
+    int found = -1;
+    for (int k = 0; k < 3; k++) s[k] = mag_gauss[k] - offset[k];
+    const float field = sqrtf(s[0] * s[0] + s[1] * s[1] + s[2] * s[2]);
+    *error_deg = 0.0f;
+    if (field < NAV_FIELD_MIN_G || field > NAV_FIELD_MAX_G) return -1;
+    for (int al = 0; al < 8; al++) {
+        nav_align_mag(al, s, b);
+        if (b[2] > -0.5f * field) continue;            /* auf der Nordhalbkugel zeigt das Feld nach unten */
+        const float e = atan2f(b[1], b[0]) * RAD2DEG;
+        if (fabsf(e) < fabsf(best)) { best = e; found = al; }
+    }
+    if (found >= 0) *error_deg = best;
+    return fabsf(best) <= 30.0f ? found : -1;
+}
+
 void nav_on_gps(nav_t *n, const gps_fix_t *fix, uint32_t now_ms)
 {
     n->gps = *fix;

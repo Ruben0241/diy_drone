@@ -100,7 +100,7 @@ typedef struct {
 
     /* Navigation (Return Home, Stufe 1: nur messen und aufzeichnen). Wirkt nicht auf den Flug */
     float gps_uart;                /* 0 = kein GPS, sonst UART (GEP-M10-DQ: 4). Neustart noetig */
-    float nav_i2c;                 /* 1 = Kompass und Barometer an SCL/SDA. Neustart noetig */
+    float nav_i2c;                 /* 1 = Kompass und Barometer an SCL/SDA, 2 = Kompass an T3/R3. Neustart noetig */
     nav_config_t nav;
 
     /* Hoehe halten und Safe Landing (alt.h). Ab Werk aus (Kanal 0) */

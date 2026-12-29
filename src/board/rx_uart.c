@@ -35,6 +35,7 @@ typedef struct {
 static rx_port_t ports[RX_UART_PORTS];
 static volatile uint32_t overruns;
 static int locked = -1;
+static int excluded;           /* UART-Nummer, deren Pins anders gebraucht werden, 0 = keine */
 static int gps = -1;           /* Index des GPS-UART, -1 = keiner */
 
 static volatile uint8_t  tx_ring[TX_SIZE];
@@ -75,11 +76,13 @@ static void close_port(int i)
     gpio_config(hw[i].rx_port, hw[i].rx_pin, GPIO_IN, 0, GPIO_NOPULL, false);
 }
 
+void rx_uart_exclude(int uart) { excluded = uart; }
+
 void rx_uart_init(int uart, uint32_t baud)
 {
     locked = -1;
     for (int i = 0; i < RX_UART_PORTS; i++) {
-        if (i == gps) continue;
+        if (i == gps || hw[i].number == excluded) continue;
         if (uart == 0) {
             open_port(i, baud, false);            /* Suche: nur empfangen */
         } else if (hw[i].number == uart) {

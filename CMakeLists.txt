@@ -34,7 +34,9 @@ add_executable(firmware.elf
     src/core/dps310_calc.c
     src/core/dshot.c
     src/core/flight.c
+    src/core/dshot_dir.c
     src/core/logrec.c
+    src/core/mag_calc.c
     src/core/mahony.c
     src/core/mixer.c
     src/core/nav.c
@@ -51,7 +53,7 @@ add_executable(firmware.elf
     src/board/flash_w25q.c
     src/board/icm42688.c
     src/board/rx_uart.c
-    src/board/i2c1.c
+    src/board/i2c.c
     src/board/navsensors.c
     src/board/dshot_tim3.c
     src/board/peripherals.c
@@ -101,8 +103,8 @@ set_source_files_properties(
     src/core/biquad.c src/core/blackbox.c src/core/crsf.c src/core/dshot.c src/core/flight.c
     src/core/logrec.c src/core/mahony.c src/core/mixer.c src/core/params.c src/core/pid.c
     src/core/pt1.c src/core/rates.c src/app/config_store.c
-    src/core/nav.c src/core/ubx.c src/core/dps310_calc.c src/core/telemetry.c
-    src/board/i2c1.c src/board/navsensors.c src/app/nav_task.c
+    src/core/mag_calc.c src/core/dshot_dir.c src/core/nav.c src/core/ubx.c src/core/dps310_calc.c src/core/telemetry.c
+    src/board/i2c.c src/board/navsensors.c src/app/nav_task.c
     src/board/system.c src/board/spi.c src/board/flash_w25q.c src/board/icm42688.c
     src/board/rx_uart.c src/board/dshot_tim3.c src/board/peripherals.c
     src/app/main.c src/app/usb_cli.c src/app/usb_descriptors.c

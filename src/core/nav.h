@@ -18,6 +18,9 @@
 /* Mindestanforderung fuer den Startpunkt */
 #define NAV_HOME_MIN_SATS    8u
 #define NAV_HOME_MAX_HACC_M  5.0f
+/* Erdfeld in der Schweiz ca. 0.48 G. Ausserhalb: Kompass gestoert oder nicht kalibriert */
+#define NAV_FIELD_MIN_G      0.35f
+#define NAV_FIELD_MAX_G      0.65f
 
 typedef struct {
     float mag_offset[3];      /* Gauss, aus "magcal" */
@@ -57,5 +60,9 @@ void nav_update(nav_t *n, bool armed, uint32_t now_ms);
 /* Distanz [m] und Richtung [Grad] von a nach b (ebene Naeherung, gut bis einige km) */
 void nav_distance_bearing(int32_t lat_a, int32_t lon_a, int32_t lat_b, int32_t lon_b,
                           float *dist_m, float *bearing_deg);
+/* Einbaurichtung bestimmen: Drohne waagrecht, Nase nach Norden, Offset schon kalibriert.
+ * Rueckgabe mag_align 0..7, -1 = nicht eindeutig (mehr als 30 Grad daneben oder Feld gestoert).
+ * error_deg: restliche Abweichung von Norden */
+int  nav_find_align(const float mag_gauss[3], const float offset[3], float *error_deg);
 /* Sensorachsen -> Koerpersystem */
 void nav_align_mag(int align, const float in[3], float out[3]);

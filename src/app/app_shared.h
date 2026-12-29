@@ -44,6 +44,11 @@ extern volatile uint32_t  g_motor_test_until_ms;
 extern volatile bool      g_acc_cal_request;
 extern volatile bool      g_gyro_cal_request;
 
+/* Drehrichtung im ESC umstellen: Anfrage (Ausgang 0..3) << 4 | Richtung 1..2 */
+typedef enum { MOTOR_DIR_IDLE = 0, MOTOR_DIR_DONE, MOTOR_DIR_ABORTED } motor_dir_state_t;
+extern volatile uint8_t   g_motor_dir_request;
+extern volatile motor_dir_state_t g_motor_dir_state;
+
 /* Empfaenger: gefundener UART (0 = noch keiner), Ausgaenge nach motorN_out */
 extern volatile uint8_t   g_rx_uart;
 extern volatile uint16_t  g_motor_out[4];
@@ -58,6 +63,7 @@ typedef struct {
     bool     gps_configured, i2c_configured;
     bool     gps_talking;                    /* gueltige UBX-Pakete */
     uint32_t gps_baud, gps_frames, gps_crc_errors;
+    uint8_t  mag_bus;                        /* 1 = SCL/SDA, 2 = T3/R3 */
     bool     mag_found;
     uint8_t  baro_addr;                      /* 0 = nicht gefunden */
     float    mag_raw[3];                     /* Gauss, Sensorachsen, ohne Korrektur */
@@ -67,7 +73,7 @@ extern nav_t              g_nav;             /* schreibt nur der Navigations-Tas
 extern nav_status_t       g_nav_status;
 extern QueueHandle_t      g_nav_log_queue;   /* fertige Datensaetze (LOGREC_SIZE), NULL = aus */
 void     nav_task_start(const flight_config_t *cfg);
-typedef struct { uint8_t count, addr[8]; } nav_scan_result_t;
+typedef struct { uint8_t count[2], addr[2][8]; } nav_scan_result_t;   /* [0] SCL/SDA, [1] T3/R3 */
 bool     nav_request_scan(nav_scan_result_t *out);   /* I2C-Adressen suchen, wartet auf den Task */
 void     nav_snapshot(nav_t *out);           /* zusammenhaengende Kopie */
 
